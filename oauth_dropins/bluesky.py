@@ -54,7 +54,7 @@ CLIENT_METADATA_TEMPLATE = {
     'refresh_token',
   ],
   'response_types': ['code'],
-  'scope': 'atproto transition:generic',
+  'scope': 'atproto identity rpc:app.bsky.actor.getProfile?aud=did:web:api.bsky.app%23bsky_appview',
   'token_endpoint_auth_method': 'none',
 }
 
@@ -371,10 +371,8 @@ class OAuthStart(StartBase):
   CLIENT_METADATA = None
   SCOPE = CLIENT_METADATA_TEMPLATE['scope']
 
-  # available scopes as of Feb 2025:
-  # atproto, transition:generic, transition:chat.bsky
-  # https://bsky.social/.well-known/oauth-authorization-server
-  DEFAULT_SCOPE = 'atproto transition:generic'
+  # https://atproto.com/specs/permission
+  DEFAULT_SCOPE = 'atproto identity'
   SCOPE_SEPARATOR = ' '
 
   def redirect_url(self, state=None, handle=None):

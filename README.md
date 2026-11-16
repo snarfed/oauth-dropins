@@ -127,7 +127,10 @@ _Breaking changes:_
 
 * Move some site-specific dependencies into new extras: `bluesky`, `flickr`, `google-signin`, `indieauth`, `reddit`, `tumblr`, `twitter`. Notably, `oauthlib`, `requests-oauthlib`, `beautifulsoup4`, and `mf2py` are no longer core dependencies.
 * Drop `pkce` dependency.
-* `indieauth`: switch default provider from indieauth.com to [indielogin.com](https://indielogin.com/api), which [requires client registration](https://indielogin.com/developers#register).
+* `bluesky`:
+  * Change default [scope](https://atproto.com/specs/permission) from `atproto transition:generic` to `atproto identity`.
+* `indieauth`:
+  * Switch default provider from indieauth.com to [indielogin.com](https://indielogin.com/api), which [requires client registration](https://indielogin.com/developers#register).
 * `threads`:
   * `ThreadsAuth.session` now returns a plain `requests.Session` with a bearer token instead of a `requests_oauthlib.OAuth2Session`.
 
