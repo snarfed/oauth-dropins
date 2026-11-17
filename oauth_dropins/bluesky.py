@@ -34,7 +34,9 @@ from . import views, models
 
 logger = logging.getLogger(__name__)
 
+# https://github.com/snarfed/arroba/#configuration
 os.environ.setdefault('PLC_HOST', 'plc.directory')
+os.environ.setdefault('APPVIEW_HOST', 'api.bsky.app')
 
 # https://docs.bsky.app/docs/advanced-guides/oauth-client#client-and-server-metadata
 PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource'
@@ -54,7 +56,7 @@ CLIENT_METADATA_TEMPLATE = {
     'refresh_token',
   ],
   'response_types': ['code'],
-  'scope': 'atproto identity rpc:app.bsky.actor.getProfile?aud=did:web:api.bsky.app%23bsky_appview',
+  'scope': 'atproto',
   'token_endpoint_auth_method': 'none',
 }
 
@@ -372,7 +374,7 @@ class OAuthStart(StartBase):
   SCOPE = CLIENT_METADATA_TEMPLATE['scope']
 
   # https://atproto.com/specs/permission
-  DEFAULT_SCOPE = 'atproto identity'
+  DEFAULT_SCOPE = 'atproto'
   SCOPE_SEPARATOR = ' '
 
   def redirect_url(self, state=None, handle=None):
@@ -470,12 +472,10 @@ class OAuthCallback(views.Callback):
       error(f'Started login with {login.did} but authenticated {token.sub}')
 
     # get user profile
-    # https://docs.bsky.app/docs/advanced-guides/oauth-client#callback-and-access-token-request
-    auth = OAuth2AccessTokenAuth(client=client, token=token)
-    pds_client = Client(pds_url, auth=auth, requests_session=util.session,
-                        headers=headers())
+    appview = Client(f'https://{os.getenv("APPVIEW_HOST")}',
+                     requests_session=util.session, headers=headers())
     try:
-      profile = pds_client.app.bsky.actor.getProfile(actor=login.did)
+      profile = appview.app.bsky.actor.getProfile(actor=login.did)
     except BaseException as e:
       code, body = util.interpret_http_exception(e)
       if code:
