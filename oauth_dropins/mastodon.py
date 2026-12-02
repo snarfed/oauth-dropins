@@ -289,8 +289,7 @@ class Start(views.Start):
       logger.info('Error', exc_info=True)
       resp = None
 
-    is_json = resp and resp.headers.get('Content-Type', '').strip().startswith(
-      'application/json')
+    is_json = resp and util.content_type(resp) == 'application/json'
     if is_json:
       logger.debug(resp.text)
     if (not resp or not resp.ok or not is_json or
