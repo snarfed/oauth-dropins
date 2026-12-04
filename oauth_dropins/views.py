@@ -222,9 +222,8 @@ class Callback(BaseView):
       session.modified = True
       session.permanent = True
 
-    url = util.add_query_params(self.to_path, params)
-    logger.info(f'Finishing OAuth flow: redirecting to {url}')
-    return redirect(url)
+    logger.info(f'Finishing OAuth flow: redirecting to {self.to_path} with {util.redact(dict(params))}')
+    return redirect(util.add_query_params(self.to_path, params))
 
 
 def get_logins():

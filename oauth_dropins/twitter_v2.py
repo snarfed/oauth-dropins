@@ -84,7 +84,7 @@ class TwitterOAuth2(models.BaseAuth):
     kwargs = {}
     if token.get('refresh_token') and token.get('expires_at'):
       def update_token(token):
-        logging.info(f'Storing new access token {token}')
+        logging.info(f'Storing new access token {util.redact(token)}')
         self.token_json = json_dumps(token)
         self.put()
 
@@ -159,7 +159,7 @@ class Callback(views.Callback):
                         client_secret=TWITTER_CLIENT_SECRET,
                         authorization_response=request.url,
                         code_verifier=code.verifier)
-    logging.info(f'Got access token {session.token}')
+    logging.info(f'Got access token {util.redact(session.token)}')
 
     # Fetch user info
     resp = util.requests_get(API_ACCOUNT_URL, session=session)

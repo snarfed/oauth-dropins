@@ -139,7 +139,7 @@ class Callback(views.Callback):
       flask_util.error('Bad Disqus response to user details request')
 
     auth.user_json = json_dumps(user_data)
-    logger.info(f'created disqus auth {auth}')
+    logger.info(f'created disqus auth {auth.key}')
     auth.put()
     return self.finish(auth, state=request.values.get('state'))
 

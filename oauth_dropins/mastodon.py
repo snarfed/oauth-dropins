@@ -377,7 +377,7 @@ class Start(views.Start):
     resp.raise_for_status()
 
     app_data = json_loads(resp.text)
-    logger.info(f'Got {app_data}')
+    logger.info(f'Got {util.redact(app_data)}')
 
     # generate a client_credential token (without expiration) to
     # prevent Mastodon from garbage collecting this OAuth client
@@ -387,11 +387,10 @@ class Start(views.Start):
       'client_id': app_data['client_id'],
       'client_secret': app_data['client_secret'],
     }
-    resp = util.requests_post(urljoin(instance, ACCESS_TOKEN_API),
-                              data=urlencode(data))
+    resp = util.requests_post(urljoin(instance, ACCESS_TOKEN_API), data=data)
     if resp.ok:
       resp_json = resp.json()
-      logger.info(f'Got client_credential: {json_dumps(resp_json)}')
+      logger.info(f'Got client_credential: {util.redact(resp_json)}')
       if token := resp_json.get('access_token'):
         app_data['client_credentials_token'] = token
 
@@ -443,12 +442,12 @@ class Callback(views.Callback):
       'redirect_uri': request.base_url,
     }
     resp = util.requests_post(
-      urljoin(app.instance, ACCESS_TOKEN_API), data=urlencode(data),
+      urljoin(app.instance, ACCESS_TOKEN_API), data=data,
       # Pixelfed requires this
       headers={'Content-Type': 'application/x-www-form-urlencoded'})
     resp.raise_for_status()
     resp_json = resp.json()
-    logger.debug(f'Access token response: {resp_json}')
+    logger.debug(f'Access token response: {util.redact(resp_json)}')
     if resp_json.get('error'):
       flask_util.error(resp_json)
 
