@@ -3,6 +3,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, parse_qsl, urlparse
 
 from flask import Flask
+from google.api_core.exceptions import InvalidArgument
 from requests_oauth2client import PkceUtils
 from webutil import util
 from webutil.testutil import requests_response
@@ -256,3 +257,10 @@ class IndieAuthTest(testutil.TestCase):
     self.callback(status=400, auth_endpoint='http://auth/',
                   token_endpoint='http://evil/token')
     self.assertEqual([], IndieAuth.query().fetch())
+
+  # the datastore emulator allows incomplete keys in lookups, prod doesn't
+  @patch.object(PkceCode, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_callback_empty_state(self, _):
+    resp = self.client.get('/callback?code=my_code&state=')
+    self.assertEqual(400, resp.status_code)

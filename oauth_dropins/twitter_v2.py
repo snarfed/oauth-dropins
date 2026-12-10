@@ -148,6 +148,9 @@ class Callback(views.Callback):
       else:
         flask_util.error(msg)
 
+    if not state:
+      flask_util.error('Missing required query parameter state')
+
     # look up PKCE code verifier
     code = models.PkceCode.get_by_id(state)
     if not code:

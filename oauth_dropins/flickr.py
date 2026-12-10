@@ -145,8 +145,9 @@ class Callback(views.Callback):
   front page.
   """
   def dispatch_request(self):
-    oauth_token = request.values.get('oauth_token')
-    oauth_verifier = request.values.get('oauth_verifier')
+    oauth_token = flask_util.get_required_param('oauth_token')
+    oauth_verifier = flask_util.get_required_param('oauth_verifier')
+
     request_token = models.OAuthRequestToken.get_by_id(oauth_token)
     if not request_token:
       flask_util.error(f'Invalid oauth_token {oauth_token}')

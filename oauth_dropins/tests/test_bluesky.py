@@ -2,6 +2,7 @@
 from unittest.mock import patch
 
 from flask import Flask
+from google.api_core.exceptions import InvalidArgument
 from requests_oauth2client import (
   DPoPKey,
   DPoPToken,
@@ -12,7 +13,12 @@ from requests_oauth2client import (
 from webutil import util
 from webutil.testutil import requests_response
 
-from ..bluesky import BlueskyAuth, make_session_callback, PasswordCallback
+from ..bluesky import (
+  BlueskyAuth,
+  BlueskyLogin,
+  make_session_callback,
+  PasswordCallback,
+)
 from . import testutil
 
 DID_DOC = {
@@ -115,3 +121,11 @@ class BlueskyTest(testutil.TestCase):
 
     self.assertEqual(new_token,
                      TokenSerializer().loads(auth_entity.key.get().dpop_token))
+
+  # the datastore emulator allows incomplete keys in lookups, prod doesn't
+  @patch.object(BlueskyLogin, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_login_load_zero_or_negative(self, _):
+    for id in '0', '-1':
+      with self.subTest(id=id), self.assertRaises(ValueError):
+        BlueskyLogin.load(id)

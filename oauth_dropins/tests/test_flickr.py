@@ -1,6 +1,10 @@
 """Unit tests for flickr.py."""
-from flask import Flask
+from unittest.mock import patch
 
+from flask import Flask
+from google.api_core.exceptions import InvalidArgument
+
+from .. import models
 from ..flickr import Callback
 from . import testutil
 
@@ -17,4 +21,17 @@ class FlickrTest(testutil.TestCase):
 
   def test_callback_unknown_oauth_token(self):
     resp = self.client.get('/callback?oauth_token=nope&oauth_verifier=ver')
+    self.assertEqual(400, resp.status_code)
+
+  # the datastore emulator allows incomplete keys in lookups, prod doesn't
+  @patch.object(models.OAuthRequestToken, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_callback_missing_oauth_token(self, _):
+    resp = self.client.get('/callback')
+    self.assertEqual(400, resp.status_code)
+
+  @patch.object(models.OAuthRequestToken, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_callback_empty_oauth_token(self, _):
+    resp = self.client.get('/callback?oauth_token=&oauth_verifier=ver')
     self.assertEqual(400, resp.status_code)

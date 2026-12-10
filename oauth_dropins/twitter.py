@@ -146,7 +146,7 @@ class Callback(views.Callback):
       return self.finish(None, state=request.values.get('state'))
     oauth_token = request.values.get('oauth_token', None)
     oauth_verifier = request.values.get('oauth_verifier', None)
-    if oauth_token is None:
+    if not oauth_token:
       flask_util.error('Missing required query parameter oauth_token.')
 
     # Lookup the request token

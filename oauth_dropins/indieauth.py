@@ -193,9 +193,10 @@ class Callback(views.Callback):
   Code grant to verify the code.
   """
   def dispatch_request(self):
-    code = request.values['code']
+    code = flask_util.get_required_param('code')
+    state = flask_util.get_required_param('state')
 
-    stored = models.PkceCode.get_by_id(request.values['state'])
+    stored = models.PkceCode.get_by_id(state)
     if not stored or not stored.me:
       flask_util.error('invalid state parameter')
     stored.key.delete()

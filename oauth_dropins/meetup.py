@@ -131,6 +131,9 @@ class Callback(views.Callback):
     except (ValueError, TypeError):
       flask_util.error(f'Invalid state value {state!r}')
 
+    if csrf_id <= 0:
+      flask_util.error(f'Invalid state value {state!r}')
+
     csrf = MeetupCsrf.get_by_id(csrf_id)
     if not csrf:
       flask_util.error(f'No CSRF token for id {csrf_id}')

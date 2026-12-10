@@ -137,6 +137,7 @@ _Breaking changes:_
 _Non-breaking changes:_
 
 * Add [Patreon](https://docs.patreon.com/#oauth)!
+* `Callback` classes: return HTTP 400 instead of crashing on a empty/missing params like `state`, `oauth_token`, etc.
 * `indieauth`:
   * Store flow data in the datastore in `models.PkceCode`, not in the `state` query parameter.
   * Always use PKCE, including with authorization endpoints that don't have a token endpoint.
@@ -146,13 +147,8 @@ _Non-breaking changes:_
     * Check `iss` from indielogin.com.
 * `mastodon`:
   * `Callback`: reject users whose `uri` isn't on the instance's host.
-  * `Callback`: fix crash when the user declines and there's no `state`.
-* `facebook`:
-  * `Callback`: fix crashes when the user declines and on errors without `error_reason`.
 * `disqus`:
   * `Callback`: fix crash when the user declines.
-* `flickr`:
-  * `Callback`: return HTTP 400 instead of crashing on an unknown `oauth_token`.
 * `instagram`:
   * `Callback`: return HTTP 502 on error responses from the access token request, as intended.
 * `bluesky`:

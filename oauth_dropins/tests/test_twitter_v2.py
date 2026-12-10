@@ -3,17 +3,19 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from flask import Flask
+from google.api_core.exceptions import InvalidArgument
 from requests_oauth2client import PkceUtils
 from webutil.util import json_dumps, json_loads
 
 from .. import twitter_v2
 from ..models import PkceCode
-from ..twitter_v2 import Start, TwitterOAuth2
+from ..twitter_v2 import Callback, Start, TwitterOAuth2
 from . import testutil
 
 app = Flask(__name__)
 app.add_url_rule('/start', view_func=Start.as_view('start', '/callback'),
                  methods=['POST'])
+app.add_url_rule('/callback', view_func=Callback.as_view('callback', '/done'))
 
 
 @patch.object(twitter_v2, 'TWITTER_CLIENT_ID', 'client_id')
@@ -58,3 +60,16 @@ class TwitterV2Test(testutil.TestCase):
     auth.session().token_updater(new_token)
 
     self.assertEqual(new_token, json_loads(auth.key.get().token_json))
+
+  # the datastore emulator allows incomplete keys in lookups, prod doesn't
+  @patch.object(PkceCode, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_callback_missing_state(self, _):
+    resp = app.test_client().get('/callback?code=my_code')
+    self.assertEqual(400, resp.status_code)
+
+  @patch.object(PkceCode, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_callback_empty_state(self, _):
+    resp = app.test_client().get('/callback?code=my_code&state=')
+    self.assertEqual(400, resp.status_code)

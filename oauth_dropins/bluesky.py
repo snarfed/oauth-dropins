@@ -109,7 +109,7 @@ class BlueskyLogin(ndb.Model):
 
   @classmethod
   def load(cls, id):
-    if not util.is_int(id):
+    if not util.is_int(id) or int(id) <= 0:
       error(f'State {id} not found')
 
     login = cls.get_by_id(int(id))

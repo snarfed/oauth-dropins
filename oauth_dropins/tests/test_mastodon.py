@@ -2,6 +2,7 @@
 from unittest.mock import patch
 
 from flask import Flask
+from google.api_core.exceptions import InvalidArgument
 from webutil import util
 from webutil.testutil import requests_response
 from webutil.util import json_dumps
@@ -70,3 +71,16 @@ class MastodonTest(testutil.TestCase):
     resp = self.client.get('/callback?error=access_denied')
     self.assertEqual(302, resp.status_code)
     self.assertEqual('/done?declined=True', resp.headers['Location'])
+
+  # the datastore emulator allows incomplete keys in lookups, prod doesn't
+  @patch.object(MastodonLogin, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_callback_zero_state(self, _):
+    resp = self.client.get('/callback?code=my_code&state=0')
+    self.assertEqual(400, resp.status_code)
+
+  @patch.object(MastodonLogin, 'get_by_id',
+                side_effect=InvalidArgument('Key path element must not be incomplete'))
+  def test_callback_negative_state(self, _):
+    resp = self.client.get('/callback?code=my_code&state=-1')
+    self.assertEqual(400, resp.status_code)
