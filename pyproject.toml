@@ -46,6 +46,7 @@ dependencies = [
 [project.optional-dependencies]
 bluesky = [
     'arroba>=0.4',
+    'jwskate>=0.12.2',
     'lexrpc>=1.1',
 ]
 flickr = [

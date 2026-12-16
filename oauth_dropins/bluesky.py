@@ -3,6 +3,19 @@
 Use :class:`PasswordStart` and :class:`PasswordCallback` for app password,
 class:`OAuthStart` and :class:`OAuthCallback` for OAuth.
 
+OAuth clients are public by default. Confidential clients get longer-lived
+sessions, eg on the reference PDS, refresh tokens last 6 months instead of 2
+weeks. To use a confidential client, generate a private key into a
+``bluesky_oauth_private_jwk`` file in your app's directory, eg::
+
+  python -c "from jwskate import Jwk; print(Jwk.generate(alg='ES256', kid='my-app-1').to_json())" > bluesky_oauth_private_jwk
+
+If that file exists, :data:`CLIENT_METADATA_TEMPLATE` declares a confidential
+client with its public key, and OAuth requests are signed with it. Keep the key
+stable; changing or removing it may invalidate existing sessions.
+
+https://atproto.com/specs/oauth#confidential-client-authentication
+https://atproto.com/specs/oauth#tokens-and-session-lifetime
 https://atproto.com/specs/xrpc#:~:text=App,passwords
 https://docs.bsky.app/docs/advanced-guides/oauth-client
 https://atproto.com/specs/oauth
@@ -17,6 +30,7 @@ from urllib.parse import quote, urljoin, urlparse
 import arroba.did
 from flask import redirect, request
 from google.cloud import ndb
+from jwskate import Jwk
 from lexrpc import Client
 import requests
 from requests_oauth2client import (
@@ -24,6 +38,7 @@ from requests_oauth2client import (
   OAuth2Client,
   OAuth2Error,
   OAuth2AccessTokenAuth,
+  PrivateKeyJwt,
   TokenSerializer,
 )
 from webutil import flask_util, util
@@ -59,6 +74,19 @@ CLIENT_METADATA_TEMPLATE = {
   'scope': 'atproto',
   'token_endpoint_auth_method': 'none',
 }
+
+# Private key for confidential clients. See module docstring.
+PRIVATE_JWK = None
+if private_jwk := util.read('bluesky_oauth_private_jwk'):
+  PRIVATE_JWK = Jwk(util.json_loads(private_jwk))
+  CLIENT_METADATA_TEMPLATE.update({
+    'token_endpoint_auth_method': 'private_key_jwt',
+    'token_endpoint_auth_signing_alg': PRIVATE_JWK.alg,
+    'jwks': {'keys': [dict(PRIVATE_JWK.public_jwk())]},
+  })
+  logger.info(f'Using confidential OAuth client with key {PRIVATE_JWK.kid}')
+else:
+  logger.info('No bluesky_oauth_private_jwk file, using public OAuth client')
 
 _APP_CLIENT_METADATA = {
   **CLIENT_METADATA_TEMPLATE,
@@ -326,6 +354,9 @@ def pds_for_did(did):
 def oauth_client_for_pds(client_metadata, pds_url, redirect_uri=None):
   """Discovers a PDS's OAuth endpoints and creates a client.
 
+  If ``client_metadata``'s ``token_endpoint_auth_method`` is ``private_key_jwt``,
+  the client is confidential and authenticates with :data:`PRIVATE_JWK`.
+
   Args:
     client_metadata (dict)
     pds_url (str)
@@ -350,14 +381,19 @@ def oauth_client_for_pds(client_metadata, pds_url, redirect_uri=None):
   if not redirect_uri:
     redirect_uri = client_metadata['redirect_uris'][0]
 
+  # localhost clients are always public
+  auth = client_id
   if request.host.split(':')[0] in ('localhost', '127.0.0.1'):
     redirect_uri = urljoin('http://127.0.0.1:8080', urlparse(redirect_uri).path)
     scope = quote(CLIENT_METADATA_TEMPLATE['scope'])
-    client_id = f'http://localhost?redirect_uri={redirect_uri}&scope={scope}'
+    auth = f'http://localhost?redirect_uri={redirect_uri}&scope={scope}'
+  elif client_metadata.get('token_endpoint_auth_method') == 'private_key_jwt':
+    assert PRIVATE_JWK, 'to use a confidential client, generate a key in the bluesky_oauth_private_jwk file'
+    auth = PrivateKeyJwt(client_id, PRIVATE_JWK, aud=auth_server)
 
   return OAuth2Client.from_discovery_endpoint(
     urljoin(auth_server, RESOURCE_METADATA_PATH),
-    client_id=client_id,
+    auth=auth,
     redirect_uri=redirect_uri,
     dpop_bound_access_tokens=True,
   )

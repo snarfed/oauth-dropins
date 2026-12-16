@@ -153,6 +153,7 @@ _Non-breaking changes:_
   * `Callback`: return HTTP 502 on error responses from the access token request, as intended.
 * `bluesky`:
   * `PasswordCallback`: require the session and profile DIDs to match the DID resolved from the handle.
+  * Support [confidential clients](https://atproto.com/specs/oauth#confidential-client-authentication), which get [longer-lived sessions](https://atproto.com/specs/oauth#tokens-and-session-lifetime). Put an ES256 private JWK in a `bluesky_oauth_private_jwk` file, and `CLIENT_METADATA_TEMPLATE` will declare a confidential client with its public key.
 * `twitter`:
   * `Start`: return HTTP 502 instead of crashing when the request token request fails.
 * `twitter_v2`:

@@ -3,11 +3,15 @@ from unittest.mock import patch
 
 from flask import Flask
 from google.api_core.exceptions import InvalidArgument
+from jwskate import Jwk
+import requests
 from requests_oauth2client import (
   DPoPKey,
   DPoPToken,
   OAuth2AccessTokenAuth,
   OAuth2Client,
+  PrivateKeyJwt,
+  PublicApp,
   TokenSerializer,
 )
 from webutil import util
@@ -16,7 +20,9 @@ from webutil.testutil import requests_response
 from ..bluesky import (
   BlueskyAuth,
   BlueskyLogin,
+  CLIENT_METADATA_TEMPLATE,
   make_session_callback,
+  oauth_client_for_pds,
   PasswordCallback,
 )
 from . import testutil
@@ -38,6 +44,22 @@ SESSION = {
 PROFILE = {
   'did': 'did:plc:alice',
   'handle': 'alice.com',
+}
+CLIENT_METADATA = {
+  **CLIENT_METADATA_TEMPLATE,
+  'client_id': 'https://app.example/client-metadata.json',
+  'redirect_uris': ['https://app.example/callback'],
+  'token_endpoint_auth_method': 'none',
+}
+PRIVATE_JWK = Jwk.generate(alg='ES256', kid='k1')
+PROTECTED_RESOURCE = {
+  'authorization_servers': ['https://auth.example'],
+}
+AUTH_SERVER_METADATA = {
+  'issuer': 'https://auth.example',
+  'authorization_endpoint': 'https://auth.example/oauth/authorize',
+  'token_endpoint': 'https://auth.example/oauth/token',
+  'pushed_authorization_request_endpoint': 'https://auth.example/oauth/par',
 }
 
 app = Flask(__name__)
@@ -121,6 +143,49 @@ class BlueskyTest(testutil.TestCase):
 
     self.assertEqual(new_token,
                      TokenSerializer().loads(auth_entity.key.get().dpop_token))
+
+  @patch.object(requests.Session, 'get', side_effect=[
+    requests_response(PROTECTED_RESOURCE),
+    requests_response(AUTH_SERVER_METADATA),
+  ])
+  def test_oauth_client_for_pds_public(self, _):
+    with app.test_request_context(base_url='https://app.example/'):
+      client = oauth_client_for_pds(CLIENT_METADATA, 'https://pds.alice/')
+
+    self.assertIsInstance(client.auth, PublicApp)
+    self.assertEqual('https://app.example/client-metadata.json', client.client_id)
+
+  @patch('oauth_dropins.bluesky.PRIVATE_JWK', PRIVATE_JWK)
+  @patch.object(requests.Session, 'get', side_effect=[
+    requests_response(PROTECTED_RESOURCE),
+    requests_response(AUTH_SERVER_METADATA),
+  ])
+  def test_oauth_client_for_pds_confidential(self, _):
+    with app.test_request_context(base_url='https://app.example/'):
+      client = oauth_client_for_pds({
+        **CLIENT_METADATA,
+        'token_endpoint_auth_method': 'private_key_jwt',
+      }, 'https://pds.alice/')
+
+    self.assertEqual(PrivateKeyJwt(
+      client_id='https://app.example/client-metadata.json',
+      private_jwk=PRIVATE_JWK,
+      aud='https://auth.example',
+    ), client.auth)
+
+  @patch('oauth_dropins.bluesky.PRIVATE_JWK', PRIVATE_JWK)
+  @patch.object(requests.Session, 'get', side_effect=[
+    requests_response(PROTECTED_RESOURCE),
+    requests_response(AUTH_SERVER_METADATA),
+  ])
+  def test_oauth_client_for_pds_confidential_localhost(self, _):
+    with app.test_request_context(base_url='http://localhost:8080/'):
+      client = oauth_client_for_pds({
+        **CLIENT_METADATA,
+        'token_endpoint_auth_method': 'private_key_jwt',
+      }, 'https://pds.alice/')
+
+    self.assertIsInstance(client.auth, PublicApp)
 
   # the datastore emulator allows incomplete keys in lookups, prod doesn't
   @patch.object(BlueskyLogin, 'get_by_id',
