@@ -392,7 +392,7 @@ def oauth_client_for_pds(client_metadata, pds_url, redirect_uri=None):
   auth = client_id
   if request.host.split(':')[0] in ('localhost', '127.0.0.1'):
     redirect_uri = urljoin('http://127.0.0.1:8080', urlparse(redirect_uri).path)
-    scope = quote(CLIENT_METADATA_TEMPLATE['scope'])
+    scope = quote(client_metadata['scope'])
     auth = f'http://localhost?redirect_uri={redirect_uri}&scope={scope}'
   elif client_metadata.get('token_endpoint_auth_method') == 'private_key_jwt':
     assert PRIVATE_JWK, 'to use a confidential client, generate a key in the bluesky_oauth_private_jwk file'

@@ -182,10 +182,13 @@ class BlueskyTest(testutil.TestCase):
     with app.test_request_context(base_url='http://localhost:8080/'):
       client = oauth_client_for_pds({
         **CLIENT_METADATA,
+        'scope': 'atproto repo:app.example.post',
         'token_endpoint_auth_method': 'private_key_jwt',
       }, 'https://pds.alice/')
 
     self.assertIsInstance(client.auth, PublicApp)
+    self.assertEqual('http://localhost?redirect_uri=http://127.0.0.1:8080/callback&scope=atproto%20repo%3Aapp.example.post',
+                     client.client_id)
 
   def test_access_token_app_password(self):
     auth_entity = BlueskyAuth(id='did:plc:alice', session={'accessJwt': 'towkin'})
