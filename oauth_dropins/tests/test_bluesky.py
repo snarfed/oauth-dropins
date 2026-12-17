@@ -4,6 +4,7 @@ from unittest.mock import patch
 from flask import Flask
 from google.api_core.exceptions import InvalidArgument
 from jwskate import Jwk
+from markupsafe import Markup
 import requests
 from requests_oauth2client import (
   DPoPKey,
@@ -21,6 +22,7 @@ from ..bluesky import (
   BlueskyAuth,
   BlueskyLogin,
   CLIENT_METADATA_TEMPLATE,
+  Start,
   make_session_callback,
   oauth_client_for_pds,
   PasswordCallback,
@@ -81,6 +83,38 @@ class BlueskyTest(testutil.TestCase):
     })
     self.assertEqual(status, resp.status_code, resp.get_data(as_text=True))
     return resp
+
+  def test_button_html(self):
+    html = Start.button_html('/start', handle='a"><b>', form_classes='x"y',
+                             form_extra=Markup('<input name="z" />'))
+    self.assertIsInstance(html, Markup)
+    self.assertEqual("""\
+<form method="post" action="/start" class="x&#34;y">
+  <nobr>
+    <input name="z" /><input name="handle" type="hidden" value="a&#34;&gt;&lt;b&gt;" />
+    <input type="image" height="50" title="Bluesky" class="shadow"
+           src="bluesky_logotype.png" style="background-color: #EEEEEE" />
+    <input name="scope" type="hidden" value="">
+  </nobr>
+</form>
+""", html)
+
+  def test_button_html_str_form_extra(self):
+    with self.assertRaises(AssertionError):
+      Start.button_html('/start', form_extra='<b>')
+
+  def test_button_html_no_form_extra(self):
+    html = Start.button_html('/start', outer_classes='o')
+    self.assertEqual("""\
+<div class="o"><form method="post" action="/start" class="">
+  <nobr>
+    <input name="handle" type="text" class="form-control" placeholder="Bluesky handle" required style="width: 135px; height: 50px; display:inline;" />
+    <input type="image" height="50" title="Bluesky" class="shadow"
+           src="bluesky_logo.png" style="background-color: #EEEEEE" />
+    <input name="scope" type="hidden" value="">
+  </nobr>
+</form>
+</div>""", html)
 
   @patch('arroba.did.resolve_handle', return_value='did:plc:alice')
   @patch('arroba.did.resolve', return_value=DID_DOC)

@@ -8,6 +8,7 @@ import urllib.parse
 
 from flask import request
 from google.cloud import ndb
+from markupsafe import Markup
 import mf2util
 import requests
 from requests_oauth2client import PkceUtils
@@ -184,7 +185,7 @@ class Start(views.Start):
     return super(cls, cls).button_html(
       *args,
       input_style='background-color: #EBEBEB; padding: 5px',
-      form_extra='<input type="url" name="me" class="form-control" placeholder="Your web site" required style="width: 150px; height: 50px; display:inline;" />',
+      form_extra=Markup('<input type="url" name="me" class="form-control" placeholder="Your web site" required style="width: 150px; height: 50px; display:inline;" />'),
       **kwargs)
 
 

@@ -7,7 +7,7 @@ from webutil import util
 from webutil.testutil import requests_response
 from webutil.util import json_dumps
 
-from ..mastodon import Callback, MastodonApp, MastodonAuth, MastodonLogin
+from ..mastodon import Callback, MastodonApp, MastodonAuth, MastodonLogin, Start
 from . import testutil
 
 USER = {
@@ -37,6 +37,10 @@ class MastodonTest(testutil.TestCase):
     resp = self.client.get(f'/callback?code=my_code&state={login.id()}')
     self.assertEqual(status, resp.status_code, resp.get_data(as_text=True))
     return resp
+
+  def test_button_html_str_form_extra(self):
+    with self.assertRaises(AssertionError):
+      Start.button_html('/start', form_extra='<b>')
 
   @patch.object(util.session, 'post', return_value=requests_response({
     'access_token': 'towkin',

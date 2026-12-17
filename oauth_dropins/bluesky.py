@@ -32,6 +32,7 @@ from flask import redirect, request
 from google.cloud import ndb
 from jwskate import Jwk
 from lexrpc import Client
+from markupsafe import Markup
 import requests
 from requests_oauth2client import (
   AuthorizationRequestSerializer,
@@ -277,11 +278,13 @@ class StartBase(views.Start):
   @classmethod
   def button_html(cls, *args, handle=None, **kwargs):
     if handle:
-      input = f'<input name="handle" type="hidden" value="{handle}" />'
+      input = Markup('<input name="handle" type="hidden" value="{}" />').format(handle)
     else:
-      input = f'<input name="handle" type="text" class="form-control" placeholder="{cls.LABEL} handle" required style="width: 135px; height: 50px; display:inline;" />'
+      input = Markup('<input name="handle" type="text" class="form-control" placeholder="{} handle" required style="width: 135px; height: 50px; display:inline;" />').format(cls.LABEL)
 
-    kwargs['form_extra'] = kwargs.get('form_extra', '') + input
+    form_extra = kwargs.get('form_extra', Markup(''))
+    assert isinstance(form_extra, Markup), form_extra
+    kwargs['form_extra'] = form_extra + input
     return super().button_html(
       *args,
       image_file='bluesky_logotype.png' if handle else 'bluesky_logo.png',

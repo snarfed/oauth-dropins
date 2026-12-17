@@ -5,7 +5,7 @@ from flask import Flask
 from google.api_core.exceptions import InvalidArgument
 
 from .. import models
-from ..flickr import Callback
+from ..flickr import Callback, Start
 from . import testutil
 
 app = Flask(__name__)
@@ -18,6 +18,10 @@ class FlickrTest(testutil.TestCase):
   def setUp(self):
     super().setUp()
     self.client = app.test_client()
+
+  def test_button_html_str_form_extra(self):
+    with self.assertRaises(AssertionError):
+      Start.button_html('/start', form_extra='<b>')
 
   def test_callback_unknown_oauth_token(self):
     resp = self.client.get('/callback?oauth_token=nope&oauth_verifier=ver')

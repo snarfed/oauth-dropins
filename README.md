@@ -125,6 +125,7 @@ Changelog
 
 _Breaking changes:_
 
+* `Start.button_html`: return `markupsafe.Markup` instead of `str`, and HTML-escape all arguments. `form_extra` must now be `Markup`.
 * Move some site-specific dependencies into new extras: `bluesky`, `flickr`, `google-signin`, `indieauth`, `reddit`, `tumblr`, `twitter`. Notably, `oauthlib`, `requests-oauthlib`, `beautifulsoup4`, and `mf2py` are no longer core dependencies.
 * Drop `pkce` dependency.
 * `bluesky`:

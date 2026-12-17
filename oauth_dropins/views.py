@@ -15,6 +15,7 @@ import urllib.parse
 from flask import redirect, request, session
 from flask.views import View
 from google.cloud.ndb.key import Key
+from markupsafe import Markup
 from webutil import util
 
 LOGINS_SESSION_KEY = 'oauth-dropins.logins'
@@ -126,7 +127,7 @@ class Start(BaseView):
 
   @classmethod
   def button_html(cls, to_path, form_classes='', form_method='post',
-                  form_extra='', image_prefix='', image_file=None,
+                  form_extra=Markup(''), image_prefix='', image_file=None,
                   input_style='', scopes='', outer_classes=''):
     """Returns an HTML string with a login form and button for this site.
 
@@ -136,8 +137,8 @@ class Start(BaseView):
       form_classes (str): optional, HTML classes to add to the outer <div>
       form_method (str): optional, form action ie HTTP method, eg 'get';
         defaults to 'post'
-      form_extra (str): optional, extra HTML to insert inside the <form>
-        before the button
+      form_extra (markupsafe.Markup): optional, extra HTML to insert inside the
+        <form> before the button
       scopes (str): optional, OAuth scopes to override site's default(s)
       image_prefix (str): optional, prefix to add to the beginning of image
         URL path, eg '/oauth_dropins/'
@@ -145,26 +146,27 @@ class Start(BaseView):
       input_style (str): optional, inline style to apply to the button <input>
 
     Returns:
-      str:
+      markupsafe.Markup:
     """
+    assert isinstance(form_extra, Markup), form_extra
+
     if image_file is None:
       image_file = f'{cls.NAME}_2x.png'
-    vars = locals()
-    vars.update({
-      'label': cls.LABEL,
-      'image': urllib.parse.urljoin(image_prefix, image_file),
-    })
-    html = f"""<form method="{vars['form_method']}" action="{vars['to_path']}" class="{vars['form_classes']}">
+    html = Markup("""<form method="{form_method}" action="{to_path}" class="{form_classes}">
   <nobr>
-    {vars['form_extra']}
-    <input type="image" height="50" title="{vars['label']}" class="shadow"
-           src="{vars['image']}" style="{vars['input_style']}" />
-    <input name="scope" type="hidden" value="{vars['scopes']}">
+    {form_extra}
+    <input type="image" height="50" title="{label}" class="shadow"
+           src="{image}" style="{input_style}" />
+    <input name="scope" type="hidden" value="{scopes}">
   </nobr>
 </form>
-"""
+""").format(form_method=form_method, to_path=to_path, form_classes=form_classes,
+           form_extra=form_extra, label=cls.LABEL,
+           image=urllib.parse.urljoin(image_prefix, image_file),
+           input_style=input_style, scopes=scopes)
     if outer_classes:
-      html = f'<div class="{outer_classes}">{html}</div>'
+      html = Markup('<div class="{classes}">{html}</div>').format(
+        classes=outer_classes, html=html)
     return html
 
 

@@ -16,6 +16,7 @@ from urllib.parse import quote_plus, unquote, urlencode, urljoin, urlparse, urlu
 
 from flask import request
 from google.cloud import ndb
+from markupsafe import Markup
 import requests
 from webutil import appengine_info, flask_util, util
 from webutil.util import (
@@ -399,8 +400,10 @@ class Start(views.Start):
 
   @classmethod
   def button_html(cls, *args, **kwargs):
-    kwargs['form_extra'] = kwargs.get('form_extra', '') + f"""
-<input type="url" name="instance" class="form-control" placeholder="{cls.LABEL} instance" scheme="https" required style="width: 135px; height: 50px; display:inline;" />"""
+    form_extra = kwargs.get('form_extra', Markup(''))
+    assert isinstance(form_extra, Markup), form_extra
+    kwargs['form_extra'] = form_extra + Markup("""
+<input type="url" name="instance" class="form-control" placeholder="{} instance" scheme="https" required style="width: 135px; height: 50px; display:inline;" />""").format(cls.LABEL)
     return super(Start, cls).button_html(
       *args, input_style='background-color: #EBEBEB; padding: 5px', **kwargs)
 

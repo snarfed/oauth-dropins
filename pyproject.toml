@@ -38,6 +38,7 @@ classifiers = [
 dependencies = [
     'flask>=2.0.1',
     'google-cloud-ndb>=1.10.1',
+    'MarkupSafe>=2.1',
     'pywebutil>=2.0',
     'requests>=2.22',
     'requests-oauth2client>=1.8.0',
