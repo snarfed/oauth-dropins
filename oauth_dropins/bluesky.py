@@ -4,11 +4,11 @@ Use :class:`PasswordStart` and :class:`PasswordCallback` for app password,
 class:`OAuthStart` and :class:`OAuthCallback` for OAuth.
 
 OAuth clients are public by default. Confidential clients get longer-lived
-sessions, eg on the reference PDS, refresh tokens last 6 months instead of 2
-weeks. To use a confidential client, generate a private key into a
-``bluesky_oauth_private_jwk`` file in your app's directory, eg::
+sessions, eg on the reference PDS, tokens can be refreshed up to 2y instead of
+only 2 weeks. To use a confidential client, generate a private key into a
+``bluesky_oauth_private_jwk`` file in your app's directory, eg (fill in `kid`!)::
 
-  python -c "from jwskate import Jwk; print(Jwk.generate(alg='ES256', kid='my-app-1').to_json())" > bluesky_oauth_private_jwk
+  python -c "from jwskate import Jwk; print(Jwk.generate(alg='ES256', kid='...').to_json())" > bluesky_oauth_private_jwk
 
 If that file exists, :data:`CLIENT_METADATA_TEMPLATE` declares a confidential
 client with its public key, and OAuth requests are signed with it. Keep the key
@@ -169,6 +169,8 @@ class BlueskyAuth(models.BaseAuth):
     """
     if self.session:
       return self.session.get('accessJwt')
+    elif self.dpop_token:
+      return TokenSerializer().loads(self.dpop_token).access_token
 
   def user_display_name(self):
     """
@@ -207,7 +209,12 @@ class BlueskyAuth(models.BaseAuth):
                   headers=headers())
 
   def _api(self, **kwargs):
-    """
+    """Returns an app password based :class:`lexrpc.Client` for this user.
+
+    Backs :meth:`models.BaseAuth.api`. Only supports app passwords, ie
+    :attr:`session` or :attr:`password`, not OAuth! For OAuth, use
+    :meth:`oauth_api`.
+
     Args:
       kwargs: passed to the :class:`lexrpc.Client` constructor
 

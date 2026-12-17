@@ -187,6 +187,16 @@ class BlueskyTest(testutil.TestCase):
 
     self.assertIsInstance(client.auth, PublicApp)
 
+  def test_access_token_app_password(self):
+    auth_entity = BlueskyAuth(id='did:plc:alice', session={'accessJwt': 'towkin'})
+    self.assertEqual('towkin', auth_entity.access_token())
+
+  def test_access_token_oauth(self):
+    dpop_token = DPoPToken(access_token='towkin', _dpop_key=DPoPKey.generate())
+    auth_entity = BlueskyAuth(id='did:plc:alice',
+                              dpop_token=TokenSerializer().dumps(dpop_token))
+    self.assertEqual('towkin', auth_entity.access_token())
+
   # the datastore emulator allows incomplete keys in lookups, prod doesn't
   @patch.object(BlueskyLogin, 'get_by_id',
                 side_effect=InvalidArgument('Key path element must not be incomplete'))
