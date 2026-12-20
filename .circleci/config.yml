@@ -25,7 +25,9 @@ jobs:
 
       - restore_cache:
           keys:
-            - venv-1-{{ .Branch }}-<< parameters.python >>-<< parameters.deps >>
+            - venv-2-<< parameters.python >>-<< parameters.deps >>-{{ .Branch }}-{{ checksum "pyproject.toml" }}-{{ checksum "requirements.pinned.txt" }}
+            - venv-2-<< parameters.python >>-<< parameters.deps >>-{{ .Branch }}-
+            - venv-2-<< parameters.python >>-<< parameters.deps >>-
 
       - run:
           name: Install dependencies
@@ -71,9 +73,13 @@ jobs:
             python -m flake8 --select=F811 oauth_dropins/tests/test_*.py
 
       - save_cache:
-          key: venv-1-{{ .Branch }}-<< parameters.python >>-<< parameters.deps >>
+          key: venv-2-<< parameters.python >>-<< parameters.deps >>-{{ .Branch }}-{{ checksum "pyproject.toml" }}-{{ checksum "requirements.pinned.txt" }}
           paths:
-            - /home/circleci/.pyenv
+            # only cache uv and pip downloads, not installed packages in ~/.pyenv. cimg/python
+            # has its own packages there, and restoring a cache on top of a newer image
+            # mixes files from different versions of the same package.
+            - /home/circleci/.cache/uv
+            - /home/circleci/.cache/pip
 
       - store_artifacts:
           path: /tmp/coverage_html
