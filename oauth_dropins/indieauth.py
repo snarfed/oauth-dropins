@@ -113,6 +113,8 @@ class IndieAuth(models.BaseAuth):
   user_json = ndb.TextProperty(required=True)  # generally this has only 'me'
   access_token_str = ndb.StringProperty()
   refresh_token_str = ndb.StringProperty()
+  scope = ndb.TextProperty()
+  'Space-separated scopes granted to the access token. None if unknown.'
 
   def site_name(self):
     return 'IndieAuth'
@@ -166,7 +168,8 @@ class Start(views.Start):
     code_verifier, code_challenge = PkceUtils.generate_code_verifier_and_challenge()
     key = models.PkceCode(id=secrets.token_urlsafe(32), verifier=code_verifier,
                           challenge=code_challenge, auth_endpoint=auth_endpoint,
-                          token_endpoint=token_endpoint, me=me, state=state).put()
+                          token_endpoint=token_endpoint, me=me, state=state,
+                          scope=self.scope).put()
 
     # construct redirect URL
     return auth_endpoint + '?' + urllib.parse.urlencode({
@@ -239,11 +242,30 @@ class Callback(views.Callback):
           if discover_auth_endpoints(verified) != endpoints:
             flask_util.error(f"{verified} doesn't use the same IndieAuth endpoints as {stored.me}")
 
+        access_token = data.get('access_token')
+        refresh_token = data.get('refresh_token')
+        scope = None
+        if access_token:
+          # servers may omit scope if it's the same as what we requested
+          # https://datatracker.ietf.org/doc/html/rfc6749#section-5.1
+          scope = data.get('scope', stored.scope)
+
+        # don't let a login with narrower scopes, eg just profile, clobber an
+        # existing token with broader scopes
+        existing = IndieAuth.get_by_id(verified)
+        if (existing and existing.access_token_str and existing.scope
+            and set(existing.scope.split()) > set((scope or '').split())):
+          logger.info(f'Keeping existing token with broader scope {existing.scope} , not {scope}')
+          access_token = existing.access_token_str
+          refresh_token = existing.refresh_token_str
+          scope = existing.scope
+
         user_json = build_user_json(verified)
         indie_auth = IndieAuth(id=verified,
                                user_json=json_dumps(user_json),
-                               access_token_str=data.get('access_token'),
-                               refresh_token_str=data.get('refresh_token'),
+                               access_token_str=access_token,
+                               refresh_token_str=refresh_token,
+                               scope=scope,
                                )
         indie_auth.put()
         return self.finish(indie_auth, state=state)

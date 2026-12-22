@@ -149,3 +149,4 @@ class PkceCode(models.StringIdModel):
     token_endpoint = ndb.TextProperty()
     me = ndb.TextProperty()
     state = ndb.TextProperty()
+    scope = ndb.TextProperty()

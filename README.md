@@ -143,9 +143,11 @@ _Non-breaking changes:_
   * Store flow data in the datastore in `models.PkceCode`, not in the `state` query parameter.
   * Always use PKCE, including with authorization endpoints that don't have a token endpoint.
   * Add `IndieAuth.refresh_token` property, so that `Callback.finish` includes it in the redirect.
+  * Add `IndieAuth.scope` property, the access token's granted scopes.
   * `Callback`:
     * When the returned `me` differs from the requested one, check that it uses the same endpoints.
     * Check `iss` from indielogin.com.
+    * If the user already has a stored access token with broader scopes than the new one, keep it.
 * `mastodon`:
   * `Callback`: reject users whose `uri` isn't on the instance's host.
 * `disqus`:

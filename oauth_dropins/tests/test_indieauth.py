@@ -131,6 +131,7 @@ class IndieAuthTest(testutil.TestCase):
     self.assertEqual('http://token/', stored.token_endpoint)
     self.assertEqual('http://snarfed.org', stored.me)
     self.assertEqual('foo', stored.state)
+    self.assertEqual('profile', stored.scope)
     self.assertNotIn(stored.verifier, location)
 
   @patch.object(util.session, 'post', return_value=requests_response(json_dumps({
@@ -168,12 +169,81 @@ class IndieAuthTest(testutil.TestCase):
       self.assertEqual([('IndieAuth', 'http://snarfed.org')],
                        session[LOGINS_SESSION_KEY])
 
+  @patch.object(util.session, 'post', return_value=requests_response(json_dumps({
+    'me': 'http://snarfed.org',
+    'access_token': 'a_towkin',
+    'scope': 'profile create',
+  })))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_callback_stores_granted_scope(self, *_):
+    self.callback(scope='profile create delete')
+    self.assertEqual('profile create',
+                     IndieAuth.get_by_id('http://snarfed.org').scope)
+
+  @patch.object(util.session, 'post', return_value=requests_response(json_dumps({
+    'me': 'http://snarfed.org',
+    'access_token': 'a_towkin',
+    'scope': '',
+  })))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_callback_no_scopes_granted(self, *_):
+    self.callback(scope='profile create')
+    self.assertEqual('', IndieAuth.get_by_id('http://snarfed.org').scope)
+
+  @patch.object(util.session, 'post', return_value=requests_response(json_dumps({
+    'me': 'http://snarfed.org',
+    'access_token': 'a_towkin',
+  })))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_callback_scope_omitted_defaults_to_requested(self, *_):
+    self.callback(scope='profile create')
+    self.assertEqual('profile create',
+                     IndieAuth.get_by_id('http://snarfed.org').scope)
+
+  def check_second_login(self, old_scope, expected_token, expected_refresh_token,
+                         expected_scope):
+    IndieAuth(id='http://snarfed.org', user_json='{}', access_token_str='old',
+              refresh_token_str='old_refresh', scope=old_scope).put()
+    self.callback(scope='profile')
+
+    auth = IndieAuth.get_by_id('http://snarfed.org')
+    self.assertEqual(expected_token, auth.access_token_str)
+    self.assertEqual(expected_refresh_token, auth.refresh_token_str)
+    self.assertEqual(expected_scope, auth.scope)
+    self.assertEqual('http://snarfed.org', json_loads(auth.user_json)['me'])
+
+  @patch.object(util.session, 'post', return_value=requests_response(json_dumps({
+    'me': 'http://snarfed.org',
+    'access_token': 'new',
+    'scope': 'profile',
+  })))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_callback_narrower_scope_keeps_existing_token(self, *_):
+    self.check_second_login('create profile', 'old', 'old_refresh', 'create profile')
+
+  @patch.object(util.session, 'post', return_value=requests_response('me=http://snarfed.org'))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_callback_no_token_keeps_existing_token(self, *_):
+    self.check_second_login('profile', 'old', 'old_refresh', 'profile')
+
+  @patch.object(util.session, 'post', return_value=requests_response(json_dumps({
+    'me': 'http://snarfed.org',
+    'access_token': 'new',
+    'scope': 'profile create',
+  })))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_callback_replaces_existing_token(self, *_):
+    for old_scope in (None, 'profile', 'create profile', 'profile delete'):
+      with self.subTest(old_scope=old_scope):
+        self.check_second_login(old_scope, 'new', None, 'profile create')
+
   @patch.object(util.session, 'post', return_value=requests_response('me=http://snarfed.org'))
   @patch.object(util.session, 'get', return_value=requests_response(''))
   def test_callback_no_tokens(self, *_):
-    resp = self.callback()
+    resp = self.callback(scope='profile')
 
     auth = IndieAuth.get_by_id('http://snarfed.org')
+    self.assertIsNone(auth.scope)
     self.assertEqual({
       'auth_entity': [auth.key.urlsafe().decode()],
       'state': ['towkin'],
