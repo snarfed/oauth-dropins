@@ -1,5 +1,6 @@
 """Unit tests for mastodon.py."""
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from flask import Flask
 from google.api_core.exceptions import InvalidArgument
@@ -8,6 +9,7 @@ from webutil.testutil import requests_response
 from webutil.util import json_dumps
 
 from ..mastodon import Callback, MastodonApp, MastodonAuth, MastodonLogin, Start
+from ..views import STATES_SESSION_KEY
 from . import testutil
 
 USER = {
@@ -18,6 +20,8 @@ USER = {
 
 app = Flask(__name__)
 app.secret_key = 'sooper seekret'
+app.add_url_rule('/start', view_func=Start.as_view('start', '/callback'),
+                 methods=['POST'])
 app.add_url_rule('/callback', view_func=Callback.as_view('callback', '/done'))
 
 
@@ -34,6 +38,9 @@ class MastodonTest(testutil.TestCase):
 
   def callback(self, status):
     login = MastodonLogin(app=self.app.key, state='foo').put()
+    with self.client.session_transaction() as session:
+      session[STATES_SESSION_KEY] = [str(login.id())]
+
     resp = self.client.get(f'/callback?code=my_code&state={login.id()}')
     self.assertEqual(status, resp.status_code, resp.get_data(as_text=True))
     return resp
@@ -64,6 +71,34 @@ class MastodonTest(testutil.TestCase):
   def test_callback_uri_on_other_host(self, *_):
     self.callback(400)
     self.assertIsNone(MastodonAuth.get_by_id('@alice@mastodon.social'))
+
+  @patch.object(util.session, 'post', side_effect=[
+    requests_response({'client_id': 'cli_id', 'client_secret': 'cli_seekret'}),
+    requests_response({'access_token': 'cred_towkin'}),
+    requests_response({'access_token': 'towkin'}),
+  ])
+  @patch.object(util.session, 'get', side_effect=[
+    requests_response({'version': '4.3.0'}, url='https://mastodon.social/api/v1/instance'),
+    requests_response(USER),
+  ])
+  def test_start_and_callback(self, *_):
+    resp = self.client.post('/start', data={'instance': 'mastodon.social'})
+    self.assertEqual(302, resp.status_code)
+    state = parse_qs(urlparse(resp.headers['Location']).query)['state'][0]
+
+    with self.client.session_transaction() as session:
+      self.assertEqual([state], session[STATES_SESSION_KEY])
+
+    resp = self.client.get(f'/callback?code=my_code&state={state}')
+    self.assertEqual(302, resp.status_code, resp.get_data(as_text=True))
+    self.assertIsNotNone(MastodonAuth.get_by_id('@alice@mastodon.social'))
+
+  @patch.object(util.session, 'post')
+  def test_callback_started_in_other_browser(self, mock_post):
+    login = MastodonLogin(app=self.app.key, state='foo').put()
+    resp = self.client.get(f'/callback?code=my_code&state={login.id()}')
+    self.assertEqual(400, resp.status_code)
+    mock_post.assert_not_called()
 
   def test_callback_declined(self):
     login = MastodonLogin(app=self.app.key, state='foo').put()

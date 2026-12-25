@@ -19,7 +19,7 @@ from ..indieauth import (
   Start,
 )
 from ..models import PkceCode
-from ..views import LOGINS_SESSION_KEY
+from ..views import LOGINS_SESSION_KEY, MAX_STATES, STATES_SESSION_KEY
 from . import testutil
 
 AUTH_ENDPOINT_ONLY = """
@@ -61,6 +61,9 @@ class IndieAuthTest(testutil.TestCase):
     }
     PkceCode(id='my_state', verifier='my_verifier', challenge='my_challenge',
              me='http://snarfed.org', state='towkin', **stored).put()
+    with self.client.session_transaction() as session:
+      session[STATES_SESSION_KEY] = ['my_state']
+
     resp = self.client.get('/callback', query_string={
       'code': 'my_code',
       'state': 'my_state',
@@ -139,6 +142,9 @@ class IndieAuthTest(testutil.TestCase):
     self.assertEqual('foo', stored.state)
     self.assertEqual('profile', stored.scope)
     self.assertNotIn(stored.verifier, location)
+
+    with self.client.session_transaction() as session:
+      self.assertEqual([state], session[STATES_SESSION_KEY])
 
   @patch.object(util.session, 'post', return_value=requests_response(json_dumps({
     'me': 'http://snarfed.org',
@@ -291,6 +297,51 @@ class IndieAuthTest(testutil.TestCase):
 
     mock_post.assert_not_called()
     self.assertEqual([], IndieAuth.query().fetch())
+
+  @patch.object(util.session, 'post', return_value=requests_response('me=http://snarfed.org'))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_callback_started_in_other_browser(self, _, mock_post):
+    resp = app.test_client().post('/start', data={'me': 'http://snarfed.org'})
+    state = parse_qs(urlparse(resp.headers['Location']).query)['state'][0]
+
+    resp = self.client.get('/callback', query_string={
+      'code': 'my_code',
+      'state': state,
+      'iss': INDIELOGIN_ISSUER,
+    })
+    self.assertEqual(400, resp.status_code)
+    mock_post.assert_not_called()
+    self.assertEqual([], IndieAuth.query().fetch())
+    self.assertIsNotNone(PkceCode.get_by_id(state))
+
+  @patch.object(util.session, 'post', return_value=requests_response('me=http://snarfed.org'))
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_concurrent_logins(self, *_):
+    states = []
+    for _ in range(2):
+      resp = self.client.post('/start', data={'me': 'http://snarfed.org'})
+      states.append(parse_qs(urlparse(resp.headers['Location']).query)['state'][0])
+
+    for state in states:
+      resp = self.client.get('/callback', query_string={
+        'code': 'my_code',
+        'state': state,
+        'iss': INDIELOGIN_ISSUER,
+      })
+      self.assertEqual(302, resp.status_code, resp.get_data(as_text=True))
+
+    with self.client.session_transaction() as session:
+      self.assertEqual([], session[STATES_SESSION_KEY])
+
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_start_limits_stored_states(self, _):
+    states = []
+    for _ in range(MAX_STATES + 1):
+      resp = self.client.post('/start', data={'me': 'http://snarfed.org'})
+      states.append(parse_qs(urlparse(resp.headers['Location']).query)['state'][0])
+
+    with self.client.session_transaction() as session:
+      self.assertEqual(states[1:], session[STATES_SESSION_KEY])
 
   @patch.object(util.session, 'post', return_value=requests_response('me=http://snarfed.org'))
   @patch.object(util.session, 'get', return_value=requests_response(''))

@@ -470,6 +470,7 @@ class OAuthStart(StartBase):
 
     serialized = AuthorizationRequestSerializer().dumps(authz_request)
     BlueskyLogin(key=login_key, state=state, did=did, authz_request=serialized).put()
+    self.save_state(str(login_key.id()))
 
     return par_request.uri
 
@@ -501,6 +502,7 @@ class OAuthCallback(views.Callback):
 
     if not login:
       error('Missing login')
+    self.pop_state(state_id)
 
     pds_url = pds_for_did(login.did)
     client = oauth_client_for_pds(self.CLIENT_METADATA, pds_url,

@@ -139,6 +139,7 @@ _Non-breaking changes:_
 
 * Add [Patreon](https://docs.patreon.com/#oauth)!
 * `Callback` classes: return HTTP 400 instead of crashing on a empty/missing params like `state`, `oauth_token`, etc.
+* `bluesky`, `indieauth`, `mastodon`, `pixelfed`: security fix: require logins to finish in the same browser session that started them.
 * `indieauth`:
   * Store flow data in the datastore in `models.PkceCode`, not in the `state` query parameter.
   * Always use PKCE, including with authorization endpoints that don't have a token endpoint.

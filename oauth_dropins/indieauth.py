@@ -172,6 +172,7 @@ class Start(views.Start):
                           challenge=code_challenge, auth_endpoint=auth_endpoint,
                           token_endpoint=token_endpoint, me=me, state=state,
                           scope=self.scope).put()
+    self.save_state(key.id())
 
     # construct redirect URL
     return auth_endpoint + '?' + urllib.parse.urlencode({
@@ -205,6 +206,7 @@ class Callback(views.Callback):
     stored = models.PkceCode.get_by_id(state)
     if not stored or not stored.me:
       flask_util.error('invalid state parameter')
+    self.pop_state(state)
     stored.key.delete()
 
     # TODO: fetch server metadata, check that iss matches

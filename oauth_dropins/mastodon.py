@@ -334,6 +334,7 @@ class Start(views.Start):
     logger.info(f'Starting OAuth for {self.LABEL} instance {instance}')
     app_data = json_loads(app.data)
     login_id = MastodonLogin(app=app.key, state=state or '').put().id()
+    self.save_state(str(login_id))
     return urljoin(instance, AUTH_CODE_API % {
       'client_id': app_data['client_id'],
       'redirect_uri': quote_plus(self.to_url()),
@@ -429,6 +430,7 @@ class Callback(views.Callback):
         flask_util.error(f'{error} {desc}')
 
     login = MastodonLogin.load(request.values['state'])
+    self.pop_state(request.values['state'])
     app = login.app.get()
     assert app
     app_data = json_loads(app.data)

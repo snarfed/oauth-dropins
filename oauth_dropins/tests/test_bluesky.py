@@ -22,11 +22,14 @@ from ..bluesky import (
   BlueskyAuth,
   BlueskyLogin,
   CLIENT_METADATA_TEMPLATE,
+  OAuthCallback,
+  OAuthStart,
   Start,
   make_session_callback,
   oauth_client_for_pds,
   PasswordCallback,
 )
+from ..views import STATES_SESSION_KEY
 from . import testutil
 
 DID_DOC = {
@@ -68,6 +71,20 @@ app = Flask(__name__)
 app.secret_key = 'sooper seekret'
 app.add_url_rule('/callback', methods=['POST'],
                  view_func=PasswordCallback.as_view('callback', '/done'))
+
+
+class TestOAuthStart(OAuthStart):
+  CLIENT_METADATA = CLIENT_METADATA
+
+
+class TestOAuthCallback(OAuthCallback):
+  CLIENT_METADATA = CLIENT_METADATA
+
+
+app.add_url_rule('/oauth/start', methods=['POST'],
+                 view_func=TestOAuthStart.as_view('oauth_start', '/oauth/callback'))
+app.add_url_rule('/oauth/callback',
+                 view_func=TestOAuthCallback.as_view('oauth_callback', '/done'))
 
 
 class BlueskyTest(testutil.TestCase):
@@ -233,6 +250,53 @@ class BlueskyTest(testutil.TestCase):
     auth_entity = BlueskyAuth(id='did:plc:alice',
                               dpop_token=TokenSerializer().dumps(dpop_token))
     self.assertEqual('towkin', auth_entity.access_token())
+
+  @patch.object(requests.Session, 'request', side_effect=[
+    requests_response({
+      'request_uri': 'urn:my-request',
+      'expires_in': 60,
+    }, status=201),
+    requests_response({
+      'access_token': 'towkin',
+      'token_type': 'DPoP',
+      'sub': 'did:plc:alice',
+      'scope': 'atproto',
+      'expires_in': 60,
+    }),
+  ])
+  @patch.object(requests.Session, 'get', side_effect=[
+    requests_response(PROTECTED_RESOURCE),
+    requests_response(AUTH_SERVER_METADATA),
+    requests_response(PROTECTED_RESOURCE),
+    requests_response(AUTH_SERVER_METADATA),
+    requests_response(PROFILE),
+  ])
+  @patch('arroba.did.resolve', return_value=DID_DOC)
+  @patch('arroba.did.resolve_handle', return_value='did:plc:alice')
+  def test_oauth_start_and_callback(self, *_):
+    base_url = 'https://app.example/'
+    resp = self.client.post('/oauth/start', base_url=base_url,
+                            data={'handle': 'alice.com'})
+    self.assertEqual(302, resp.status_code, resp.get_data(as_text=True))
+
+    state = str(BlueskyLogin.query().get().key.id())
+    with self.client.session_transaction(base_url=base_url) as session:
+      self.assertEqual([state], session[STATES_SESSION_KEY])
+
+    resp = self.client.get('/oauth/callback', base_url=base_url, query_string={
+      'code': 'my_code',
+      'state': state,
+      'iss': 'https://auth.example',
+    })
+    self.assertEqual(302, resp.status_code, resp.get_data(as_text=True))
+    self.assertEqual('towkin', BlueskyAuth.get_by_id('did:plc:alice').access_token())
+
+  @patch.object(requests.Session, 'get')
+  def test_oauth_callback_started_in_other_browser(self, mock_get):
+    login = BlueskyLogin(did='did:plc:alice', authz_request='x').put()
+    resp = self.client.get(f'/oauth/callback?code=my_code&state={login.id()}')
+    self.assertEqual(400, resp.status_code)
+    mock_get.assert_not_called()
 
   # the datastore emulator allows incomplete keys in lookups, prod doesn't
   @patch.object(BlueskyLogin, 'get_by_id',
