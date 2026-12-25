@@ -44,7 +44,9 @@ def discover_endpoint(rel, resp):
 
   # check the html content
   soup = util.parse_html(resp.text)
-  link = soup.find(('link', 'a'), {'rel': rel})
+  # only <link>, not <a>, since pages may include other people's links, eg in comments
+  # https://indieauth.spec.indieweb.org/#discovery-by-clients
+  link = soup.find('link', {'rel': rel})
   if link and link.get('href'):
     return urllib.parse.urljoin(resp.url, link['href'])
 

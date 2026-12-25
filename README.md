@@ -148,6 +148,7 @@ _Non-breaking changes:_
     * When the returned `me` differs from the requested one, check that it uses the same endpoints.
     * Check `iss` from indielogin.com.
     * If the user already has a stored access token with broader scopes than the new one, keep it.
+  * `discover_endpoint`: only look for HTML `<link>` elements, not `<a>`, [as the spec requires](https://indieauth.spec.indieweb.org/#discovery-by-clients).
 * `mastodon`:
   * `Callback`: reject users whose `uri` isn't on the instance's host.
 * `disqus`:

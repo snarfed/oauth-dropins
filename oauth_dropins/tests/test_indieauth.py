@@ -116,6 +116,12 @@ class IndieAuthTest(testutil.TestCase):
   def test_start_auth_and_token_endpoints(self, _):
     self.check_start('http://auth/', 'http://token/')
 
+  @patch.object(util.session, 'get', return_value=requests_response("""
+<html><body><a rel="authorization_endpoint" href="http://evil/">foo</a></body></html>
+"""))
+  def test_start_ignores_a_tag_endpoint(self, _):
+    self.check_start(INDIELOGIN_URL, INDIELOGIN_TOKEN_URL)
+
   @patch.object(util.session, 'get', return_value=requests_response(AUTH_AND_TOKEN_ENDPOINTS))
   def test_start_stores_state(self, _):
     resp = self.client.post('/start', data={
