@@ -87,6 +87,23 @@ AUTH_CODE_API = '&'.join((
 ACCESS_TOKEN_API = '/oauth/token'
 
 
+def add_instance_param(url, instance):
+  """Adds an instance to a callback URL, so that each instance's is different.
+
+  Otherwise, a malicious instance could send a user to a different instance to log
+  in, and we'd send that other instance's auth code to the malicious one.
+  https://datatracker.ietf.org/doc/html/rfc9700#section-4.4
+
+  Args:
+    url (str): callback URL
+    instance (str): instance base URL, eg https://mastodon.social/
+
+  Returns:
+    str:
+  """
+  return util.add_query_params(url, [('instance', urlparse(instance).netloc)])
+
+
 class MastodonApp(ndb.Model):
   """A Mastodon API OAuth2 app registered with a specific instance."""
   instance = ndb.StringProperty(required=True)  # URL, eg https://mastodon.social/
@@ -337,7 +354,7 @@ class Start(views.Start):
     self.save_state(str(login_id))
     return urljoin(instance, AUTH_CODE_API % {
       'client_id': app_data['client_id'],
-      'redirect_uri': quote_plus(self.to_url()),
+      'redirect_uri': quote_plus(add_instance_param(self.to_url(), instance)),
       'state': str(login_id),
       'scope': self.scope,
     })
@@ -357,9 +374,9 @@ class Start(views.Start):
     """
     logger.info(f"first time we've seen {self.LABEL} instance {instance} with app {app_name} {app_url}! registering an API app.")
 
-    redirect_uris = {urljoin(request.host_url, path)
-                     for path in set(self.REDIRECT_PATHS)}
-    redirect_uris.add(self.to_url())
+    urls = {urljoin(request.host_url, path) for path in self.REDIRECT_PATHS}
+    urls.add(self.to_url())
+    redirect_uris = {add_instance_param(url, instance) for url in urls}
 
     resp = util.requests_post(
       urljoin(instance, REGISTER_APP_API),
@@ -435,6 +452,11 @@ class Callback(views.Callback):
     assert app
     app_data = json_loads(app.data)
 
+    # check that this came from the instance that we sent the user to
+    host = urlparse(app.instance).netloc
+    if request.args.get('instance') != host:
+      flask_util.error(f'Expected login from {host}. Please try again.')
+
     # extract auth code and request access token
     auth_code = request.values['code']
     data = {
@@ -444,7 +466,7 @@ class Callback(views.Callback):
       'client_secret': app_data['client_secret'],
       # redirect_uri here must be the same in the oauth code request!
       # (the value here doesn't actually matter since it's requested server side.)
-      'redirect_uri': request.base_url,
+      'redirect_uri': add_instance_param(request.base_url, app.instance),
     }
     resp = util.requests_post(
       urljoin(app.instance, ACCESS_TOKEN_API), data=data,
@@ -460,7 +482,6 @@ class Callback(views.Callback):
     user = self.AUTH_CLASS(app=app.key, access_token_str=access_token).get(VERIFY_API).json()
     logger.debug(f'User: {user}')
 
-    host = urlparse(app.instance).netloc
     if (uri := user.get('uri')) and urlparse(uri).netloc != host:
       flask_util.error(f"{uri} isn't on {host}")
 

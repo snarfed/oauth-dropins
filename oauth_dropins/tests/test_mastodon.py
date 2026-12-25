@@ -12,6 +12,8 @@ from ..mastodon import Callback, MastodonApp, MastodonAuth, MastodonLogin, Start
 from ..views import STATES_SESSION_KEY
 from . import testutil
 
+REDIRECT_URI = 'http://localhost/callback?instance=mastodon.social'
+
 USER = {
   'id': '123',
   'username': 'alice',
@@ -36,12 +38,12 @@ class MastodonTest(testutil.TestCase):
     }))
     self.app.put()
 
-  def callback(self, status):
+  def callback(self, status, instance='mastodon.social'):
     login = MastodonLogin(app=self.app.key, state='foo').put()
     with self.client.session_transaction() as session:
       session[STATES_SESSION_KEY] = [str(login.id())]
 
-    resp = self.client.get(f'/callback?code=my_code&state={login.id()}')
+    resp = self.client.get(f'/callback?instance={instance}&code=my_code&state={login.id()}')
     self.assertEqual(status, resp.status_code, resp.get_data(as_text=True))
     return resp
 
@@ -81,22 +83,35 @@ class MastodonTest(testutil.TestCase):
     requests_response({'version': '4.3.0'}, url='https://mastodon.social/api/v1/instance'),
     requests_response(USER),
   ])
-  def test_start_and_callback(self, *_):
+  def test_start_and_callback(self, _, mock_post):
     resp = self.client.post('/start', data={'instance': 'mastodon.social'})
     self.assertEqual(302, resp.status_code)
-    state = parse_qs(urlparse(resp.headers['Location']).query)['state'][0]
+    query = parse_qs(urlparse(resp.headers['Location']).query)
+    self.assertEqual([REDIRECT_URI], query['redirect_uri'])
+    state = query['state'][0]
+
+    register = parse_qs(mock_post.call_args_list[0].kwargs['data'])
+    self.assertEqual([REDIRECT_URI], register['redirect_uris'])
 
     with self.client.session_transaction() as session:
       self.assertEqual([state], session[STATES_SESSION_KEY])
 
-    resp = self.client.get(f'/callback?code=my_code&state={state}')
+    resp = self.client.get(f'{REDIRECT_URI}&code=my_code&state={state}')
     self.assertEqual(302, resp.status_code, resp.get_data(as_text=True))
     self.assertIsNotNone(MastodonAuth.get_by_id('@alice@mastodon.social'))
+    self.assertEqual(REDIRECT_URI, mock_post.call_args.kwargs['data']['redirect_uri'])
+
+  @patch.object(util.session, 'post')
+  def test_callback_wrong_instance(self, mock_post):
+    for instance in 'other.social', '':
+      with self.subTest(instance=instance):
+        self.callback(400, instance=instance)
+        mock_post.assert_not_called()
 
   @patch.object(util.session, 'post')
   def test_callback_started_in_other_browser(self, mock_post):
     login = MastodonLogin(app=self.app.key, state='foo').put()
-    resp = self.client.get(f'/callback?code=my_code&state={login.id()}')
+    resp = self.client.get(f'/callback?instance=mastodon.social&code=my_code&state={login.id()}')
     self.assertEqual(400, resp.status_code)
     mock_post.assert_not_called()
 

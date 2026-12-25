@@ -153,6 +153,7 @@ _Non-breaking changes:_
   * `discover_endpoint`: only look for HTML `<link>` elements, not `<a>`, [as the spec requires](https://indieauth.spec.indieweb.org/#discovery-by-clients).
 * `mastodon`:
   * `Callback`: reject users whose `uri` isn't on the instance's host.
+  * Use a different redirect URI for each instance, with an `instance` query parameter, to prevent [mix-up attacks](https://datatracker.ietf.org/doc/html/rfc9700#section-4.4). Existing apps need to be re-registered, so set `Start.EXPIRE_APPS_BEFORE` to after you deploy this.
 * `disqus`:
   * `Callback`: fix crash when the user declines.
 * `instagram`:
