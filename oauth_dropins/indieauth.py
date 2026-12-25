@@ -161,7 +161,7 @@ class Start(views.Start):
       me = request.values['me'].strip()
     parsed = urllib.parse.urlparse(me)
     if not parsed.scheme:
-      me = 'http://' + me
+      me = 'https://' + me
 
     auth_endpoint, token_endpoint = discover_auth_endpoints(me)
     redirect_uri = self.to_url()

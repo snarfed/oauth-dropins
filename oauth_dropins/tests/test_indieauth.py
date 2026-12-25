@@ -119,6 +119,15 @@ class IndieAuthTest(testutil.TestCase):
   def test_start_auth_and_token_endpoints(self, _):
     self.check_start('http://auth/', 'http://token/')
 
+  @patch.object(util.session, 'get', return_value=requests_response(''))
+  def test_start_no_scheme_defaults_to_https(self, mock_get):
+    resp = self.client.post('/start', data={'me': 'snarfed.org'})
+    self.assertEqual(302, resp.status_code)
+    self.assertEqual('https://snarfed.org', mock_get.call_args.args[0])
+
+    params = parse_qs(urlparse(resp.headers['Location']).query)
+    self.assertEqual(['https://snarfed.org'], params['me'])
+
   @patch.object(util.session, 'get', return_value=requests_response("""
 <html><body><a rel="authorization_endpoint" href="http://evil/">foo</a></body></html>
 """))

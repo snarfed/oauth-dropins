@@ -132,6 +132,7 @@ _Breaking changes:_
   * Change default [scope](https://atproto.com/specs/permission) from `atproto transition:generic` to `atproto`.
 * `indieauth`:
   * Switch default provider from indieauth.com to [indielogin.com](https://indielogin.com/api), which [requires client registration](https://indielogin.com/developers#register).
+  * `Start`: when the user's web site URL doesn't have a scheme, default to `https`, not `http`.
 * `threads`:
   * `ThreadsAuth.session` now returns a plain `requests.Session` with a bearer token instead of a `requests_oauthlib.OAuth2Session`.
 
