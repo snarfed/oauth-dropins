@@ -154,6 +154,7 @@ _Non-breaking changes:_
 * `mastodon`:
   * `Callback`: reject users whose `uri` isn't on the instance's host.
   * Use a different redirect URI for each instance, with an `instance` query parameter, to prevent [mix-up attacks](https://datatracker.ietf.org/doc/html/rfc9700#section-4.4). Existing apps need to be re-registered, so set `Start.EXPIRE_APPS_BEFORE` to after you deploy this.
+  * `Start`: register a new app for every Sharkey login, since Sharkey's client ids only work for one login ([snarfed/bridgy-fed#1955](https://github.com/snarfed/bridgy-fed/issues/1955)).
 * `disqus`:
   * `Callback`: fix crash when the user declines.
 * `instagram`:

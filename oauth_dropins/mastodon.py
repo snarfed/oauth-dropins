@@ -336,6 +336,12 @@ class Start(views.Start):
       if self.EXPIRE_APPS_BEFORE and app.created_at < self.EXPIRE_APPS_BEFORE:
         logging.info(f'Creating new client app for {instance} because existing app {app.key} was created before EXPIRE_APPS_BEFORE {self.EXPIRE_APPS_BEFORE}')
         app = None
+      elif 'Sharkey' in (resp.json().get('version') or ''):
+        # Sharkey's client_id is actually a login session that it deletes after the
+        # first successful login, so we can't reuse it
+        # https://github.com/snarfed/bridgy-fed/issues/1955
+        logging.info(f"Creating new client app for {instance} because Sharkey apps can't be reused")
+        app = None
       elif MastodonAuth.query(MastodonAuth.app == app.key).get() == None:
         # we haven't used this OAuth app to get an access token yet, and
         # Mastodon garbage collects unused apps, so check that it still exists

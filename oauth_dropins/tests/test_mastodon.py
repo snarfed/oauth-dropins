@@ -6,7 +6,7 @@ from flask import Flask
 from google.api_core.exceptions import InvalidArgument
 from webutil import util
 from webutil.testutil import requests_response
-from webutil.util import json_dumps
+from webutil.util import json_dumps, json_loads
 
 from ..mastodon import Callback, MastodonApp, MastodonAuth, MastodonLogin, Start
 from ..views import STATES_SESSION_KEY
@@ -32,10 +32,12 @@ class MastodonTest(testutil.TestCase):
   def setUp(self):
     super().setUp()
     self.client = app.test_client()
-    self.app = MastodonApp(instance='https://mastodon.social/', data=json_dumps({
-      'client_id': 'cli_id',
-      'client_secret': 'cli_seekret',
-    }))
+    self.app = MastodonApp(instance='https://mastodon.social/',
+                           app_name='oauth-dropins demo', app_url='http://localhost/',
+                           data=json_dumps({
+                             'client_id': 'cli_id',
+                             'client_secret': 'cli_seekret',
+                           }))
     self.app.put()
 
   def callback(self, status, instance='mastodon.social'):
@@ -100,6 +102,42 @@ class MastodonTest(testutil.TestCase):
     self.assertEqual(302, resp.status_code, resp.get_data(as_text=True))
     self.assertIsNotNone(MastodonAuth.get_by_id('@alice@mastodon.social'))
     self.assertEqual(REDIRECT_URI, mock_post.call_args.kwargs['data']['redirect_uri'])
+
+  @patch.object(util.session, 'post')
+  @patch.object(util.session, 'get', return_value=requests_response(
+    {'version': '4.3.0'}, url='https://mastodon.social/api/v1/instance'))
+  def test_start_reuses_app(self, _, mock_post):
+    MastodonAuth(id='@alice@mastodon.social', app=self.app.key,
+                 access_token_str='towkin').put()
+
+    resp = self.client.post('/start', data={'instance': 'mastodon.social'})
+    self.assertEqual(302, resp.status_code)
+    query = parse_qs(urlparse(resp.headers['Location']).query)
+    self.assertEqual(['cli_id'], query['client_id'])
+    mock_post.assert_not_called()
+
+  @patch.object(util.session, 'post', side_effect=[
+    requests_response({'client_id': 'new_id', 'client_secret': 'new_seekret'}),
+    requests_response({'access_token': 'cred_towkin'}),
+  ])
+  @patch.object(util.session, 'get', return_value=requests_response(
+    {'version': '3.0.0 (compatible; Sharkey 2025.4.8; like Akkoma)'},
+    url='https://mastodon.social/api/v1/instance'))
+  def test_start_sharkey_doesnt_reuse_app(self, *_):
+    MastodonAuth(id='@alice@mastodon.social', app=self.app.key,
+                 access_token_str='towkin').put()
+
+    resp = self.client.post('/start', data={'instance': 'mastodon.social'})
+    self.assertEqual(302, resp.status_code)
+    query = parse_qs(urlparse(resp.headers['Location']).query)
+    self.assertEqual(['new_id'], query['client_id'])
+
+    login = MastodonLogin.load(query['state'][0])
+    self.assertNotEqual(self.app.key, login.app)
+    self.assertEqual('new_seekret', json_loads(login.app.get().data)['client_secret'])
+
+    # existing logins still need the old app
+    self.assertIsNotNone(self.app.key.get())
 
   @patch.object(util.session, 'post')
   def test_callback_wrong_instance(self, mock_post):
