@@ -337,8 +337,12 @@ class Start(views.Start):
         logging.info(f'Creating new client app for {instance} because existing app {app.key} was created before EXPIRE_APPS_BEFORE {self.EXPIRE_APPS_BEFORE}')
         app = None
       elif 'Sharkey' in (resp.json().get('version') or ''):
-        # Sharkey's client_id is actually a login session that it deletes after the
-        # first successful login, so we can't reuse it
+        # Sharkey's client_id is actually a Misskey auth session URL, base64 encoded.
+        # sessions only work for one login, so we can't reuse it. determined from
+        # Sharkey's code and Misskey's docs
+        # https://activitypub.software/TransFem-org/Sharkey/-/blob/2025.4.8/packages/backend/src/server/api/mastodon/endpoints/apps.ts#L107
+        # https://activitypub.software/TransFem-org/Sharkey/-/blob/2025.4.8/packages/backend/src/server/api/endpoints/auth/session/userkey.ts#L115-L116
+        # https://misskey-hub.net/en/docs/for-developers/api/token/app/#_3-obtaining-an-accesstoken
         # https://github.com/snarfed/bridgy-fed/issues/1955
         logging.info(f"Creating new client app for {instance} because Sharkey apps can't be reused")
         app = None
