@@ -39,16 +39,16 @@ dependencies = [
     'flask>=2.0.1',
     'google-cloud-ndb>=1.10.1',
     'MarkupSafe>=2.1',
-    'pywebutil>=2.0',
+    'pywebutil>=4.0',
     'requests>=2.22',
     'requests-oauth2client>=1.8.0',
 ]
 
 [project.optional-dependencies]
 bluesky = [
-    'arroba>=0.4',
+    'arroba>=3.2',
     'jwskate>=0.12.2',
-    'lexrpc>=1.1',
+    'lexrpc>=3.1',
 ]
 flickr = [
     'oauthlib>=3.1',
@@ -59,7 +59,7 @@ google-signin = [
 ]
 indieauth = [
     'mf2util>=0.5.0',
-    'pywebutil[html]>=2.0',
+    'pywebutil[html]>=4.0',
 ]
 reddit = [
     'praw>=7.3.0',
@@ -77,7 +77,7 @@ app = [
     'gunicorn>=20.1.0',
     'lxml>=6.0',
     'oauth-dropins[bluesky,flickr,google-signin,indieauth,reddit,tumblr,twitter]',
-    'pywebutil[google-cloud]>=2.0',
+    'pywebutil[google-cloud]>=4.0',
     'ujson>=5.7.0',
     'werkzeug>=2.0',
 ]

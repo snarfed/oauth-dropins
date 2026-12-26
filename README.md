@@ -121,7 +121,7 @@ The following methods are optional. Auth entity classes usually implement at lea
 Changelog
 ---
 
-### 9.0 - unreleased
+### 9.0 - 2026-12-26
 
 _Breaking changes:_
 
@@ -132,6 +132,7 @@ _Breaking changes:_
   * Change default [scope](https://atproto.com/specs/permission) from `atproto transition:generic` to `atproto`.
 * `indieauth`:
   * Switch default provider from indieauth.com to [indielogin.com](https://indielogin.com/api), which [requires client registration](https://indielogin.com/developers#register).
+  * Rename the `indieauth_client_id` file to `indielogin_client_id`, and the `INDIEAUTH_CLIENT_ID` and `INDIEAUTH_URL` constants to `INDIELOGIN_CLIENT_ID` and `INDIELOGIN_URL`.
   * `Start`: when the user's web site URL doesn't have a scheme, default to `https`, not `http`.
 * `threads`:
   * `ThreadsAuth.session` now returns a plain `requests.Session` with a bearer token instead of a `requests_oauthlib.OAuth2Session`.

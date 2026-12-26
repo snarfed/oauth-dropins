@@ -5,7 +5,7 @@ This is a collection of drop-in Python
 `Flask <https://flask.palletsprojects.com/>`__ views for the initial
 `OAuth <http://oauth.net/>`__ client flows for many popular sites,
 including Bluesky, Disqus, Dropbox, Facebook, Flickr, GitHub, Google,
-IndieAuth, Instagram, LinkedIn, Mastodon, Tumblr, Twitter, and
+IndieAuth, Instagram, LinkedIn, Mastodon, Patreon, Tumblr, Twitter, and
 WordPress.com.
 
 oauth-dropins stores user credentials in `Google Cloud
@@ -16,6 +16,12 @@ framework.
 
 - `Available on PyPi. <https://pypi.python.org/pypi/oauth-dropins/>`__
   Install with ``pip install oauth-dropins``.
+
+  - Some sites need extra dependencies. Install them with eg
+    ``pip install oauth-dropins[bluesky,flickr]``. Extras: ``bluesky``,
+    ``flickr``, ``google-signin``, ``indieauth``, ``reddit``,
+    ``tumblr``, ``twitter`` (includes ``twitter_v2``).
+
 - `Getting started docs. <#quick-start>`__
 - `Reference
   docs. <https://oauth-dropins.readthedocs.io/en/latest/source/oauth_dropins.html>`__
@@ -190,10 +196,123 @@ implement at least one of them, but not all.
 Changelog
 ---------
 
-8.1 - 2026-10-18
+9.0 - 2026-12-26
 ~~~~~~~~~~~~~~~~
 
+*Breaking changes:*
+
+- ``Start.button_html``: return ``markupsafe.Markup`` instead of
+  ``str``, and HTML-escape all arguments. ``form_extra`` must now be
+  ``Markup``.
+- Move some site-specific dependencies into new extras: ``bluesky``,
+  ``flickr``, ``google-signin``, ``indieauth``, ``reddit``, ``tumblr``,
+  ``twitter``. Notably, ``oauthlib``, ``requests-oauthlib``,
+  ``beautifulsoup4``, and ``mf2py`` are no longer core dependencies.
+- Drop ``pkce`` dependency.
+- ``bluesky``:
+
+  - Change default `scope <https://atproto.com/specs/permission>`__ from
+    ``atproto transition:generic`` to ``atproto``.
+
+- ``indieauth``:
+
+  - Switch default provider from indieauth.com to
+    `indielogin.com <https://indielogin.com/api>`__, which `requires
+    client registration <https://indielogin.com/developers#register>`__.
+  - Rename the ``indieauth_client_id`` file to ``indielogin_client_id``,
+    and the ``INDIEAUTH_CLIENT_ID`` and ``INDIEAUTH_URL`` constants to
+    ``INDIELOGIN_CLIENT_ID`` and ``INDIELOGIN_URL``.
+  - ``Start``: when the user’s web site URL doesn’t have a scheme,
+    default to ``https``, not ``http``.
+
+- ``threads``:
+
+  - ``ThreadsAuth.session`` now returns a plain ``requests.Session``
+    with a bearer token instead of a
+    ``requests_oauthlib.OAuth2Session``.
+
 *Non-breaking changes:*
+
+- Add `Patreon <https://docs.patreon.com/#oauth>`__!
+- ``Callback`` classes: return HTTP 400 instead of crashing on a
+  empty/missing params like ``state``, ``oauth_token``, etc.
+- ``bluesky``, ``indieauth``, ``mastodon``, ``pixelfed``: security fix:
+  require logins to finish in the same browser session that started
+  them.
+- ``indieauth``:
+
+  - Store flow data in the datastore in ``models.PkceCode``, not in the
+    ``state`` query parameter.
+  - Always use PKCE, including with authorization endpoints that don’t
+    have a token endpoint.
+  - Add ``IndieAuth.refresh_token`` property, so that
+    ``Callback.finish`` includes it in the redirect.
+  - Add ``IndieAuth.scope`` property, the access token’s granted scopes.
+  - ``Callback``:
+
+    - When the returned ``me`` differs from the requested one, check
+      that it uses the same endpoints.
+    - Check ``iss`` from indielogin.com.
+    - If the user already has a stored access token with broader scopes
+      than the new one, keep it.
+
+  - ``discover_endpoint``: only look for HTML ``<link>`` elements, not
+    ``<a>``, `as the spec
+    requires <https://indieauth.spec.indieweb.org/#discovery-by-clients>`__.
+
+- ``mastodon``:
+
+  - ``Callback``: reject users whose ``uri`` isn’t on the instance’s
+    host.
+  - Use a different redirect URI for each instance, with an ``instance``
+    query parameter, to prevent `mix-up
+    attacks <https://datatracker.ietf.org/doc/html/rfc9700#section-4.4>`__.
+    Existing apps need to be re-registered, so set
+    ``Start.EXPIRE_APPS_BEFORE`` to after you deploy this.
+  - ``Start``: register a new app for every Sharkey login, since
+    Sharkey’s client ids only work for one login
+    (`snarfed/bridgy-fed#1955 <https://github.com/snarfed/bridgy-fed/issues/1955>`__).
+
+- ``disqus``:
+
+  - ``Callback``: fix crash when the user declines.
+
+- ``instagram``:
+
+  - ``Callback``: return HTTP 502 on error responses from the access
+    token request, as intended.
+
+- ``bluesky``:
+
+  - ``PasswordCallback``: require the session and profile DIDs to match
+    the DID resolved from the handle.
+  - Support `confidential
+    clients <https://atproto.com/specs/oauth#confidential-client-authentication>`__,
+    which get `longer-lived
+    sessions <https://atproto.com/specs/oauth#tokens-and-session-lifetime>`__.
+    Put an ES256 private JWK in a ``bluesky_oauth_private_jwk`` file,
+    and ``CLIENT_METADATA_TEMPLATE`` will declare a confidential client
+    with its public key.
+  - ``BlueskyAuth.access_token``: return the OAuth access token for
+    OAuth logins, not just app password logins.
+  - ``oauth_client_for_pds``: for localhost clients, use the client
+    metadata’s ``scope``, not always ``CLIENT_METADATA_TEMPLATE``\ ’s.
+
+- ``twitter``:
+
+  - ``Start``: return HTTP 502 instead of crashing when the request
+    token request fails.
+
+- ``twitter_v2``:
+
+  - ``Start``: switch PKCE from ``plain`` to ``S256``.
+  - ``TwitterOAuth2.session``: store refreshed tokens. Fix
+    ``UnboundLocalError`` crash when the token has no refresh token.
+
+.. _section-1:
+
+8.1 - 2026-10-18
+~~~~~~~~~~~~~~~~
 
 - ``reddit``:
 
@@ -206,7 +325,7 @@ Changelog
     use the newest one. Fixes repeatedly re-registering apps after
     ``EXPIRE_APPS_BEFORE``.
 
-.. _section-1:
+.. _section-2:
 
 8.0 - 2026-07-01
 ~~~~~~~~~~~~~~~~
@@ -245,7 +364,7 @@ PyPI.
 
 Packaging: migrate from ``setup.py`` to ``pyproject.toml``.
 
-.. _section-2:
+.. _section-3:
 
 7.0 - 2026-02-08
 ~~~~~~~~~~~~~~~~
@@ -277,7 +396,7 @@ it’s been a dead man walking for years.
 
   - Handle edge case when user logs in without choosing a blog somehow.
 
-.. _section-3:
+.. _section-4:
 
 6.8 - 2025-09-13
 ~~~~~~~~~~~~~~~~
@@ -301,7 +420,7 @@ it’s been a dead man walking for years.
 
   - ``actor_id`` bug fix.
 
-.. _section-4:
+.. _section-5:
 
 6.7 - 2025-07-08
 ~~~~~~~~~~~~~~~~
@@ -331,7 +450,7 @@ it’s been a dead man walking for years.
 
   - Handle blog without valid URL.
 
-.. _section-5:
+.. _section-6:
 
 6.6 - 2025-03-13
 ~~~~~~~~~~~~~~~~
@@ -344,7 +463,7 @@ it’s been a dead man walking for years.
 - Add new ``pds_url`` attribute to ``BlueskyAuth``.
 - Add new ``BaseAuth.image_url`` method.
 
-.. _section-6:
+.. _section-7:
 
 6.5 - 2025-01-01
 ~~~~~~~~~~~~~~~~
@@ -354,14 +473,14 @@ it’s been a dead man walking for years.
   - Bug fix: handle relative URLs in ``Link`` headers. (Thanks
     `catgirlinspace <https://catgirlin.space/>`__!)
 
-.. _section-7:
+.. _section-8:
 
 6.4 - 2024-06-24
 ~~~~~~~~~~~~~~~~
 
 Misc webutil updaates.
 
-.. _section-8:
+.. _section-9:
 
 6.3 - 2024-03-15
 ~~~~~~~~~~~~~~~~
@@ -373,14 +492,14 @@ Misc webutil updaates.
 
 Miscellaneous changes in ``webutil``.
 
-.. _section-9:
+.. _section-10:
 
 6.2 - 2023-09-15
 ~~~~~~~~~~~~~~~~
 
 Miscellaneous changes in ``webutil``.
 
-.. _section-10:
+.. _section-11:
 
 6.1 - 2023-03-22
 ~~~~~~~~~~~~~~~~
@@ -396,7 +515,7 @@ Miscellaneous changes in ``webutil``.
 
   - Handle errors from initial OAuth 1.0 authorization request.
 
-.. _section-11:
+.. _section-12:
 
 6.0 - 2022-12-03
 ~~~~~~~~~~~~~~~~
@@ -442,7 +561,7 @@ Miscellaneous changes in ``webutil``.
 
 - Misc webutil updates.
 
-.. _section-12:
+.. _section-13:
 
 5.0 - 2022-03-23
 ~~~~~~~~~~~~~~~~
@@ -458,7 +577,7 @@ Miscellaneous changes in ``webutil``.
 - Add ``webutil.util.set_user_agent`` to set ``User-Agent`` header to be
   sent with all HTTP requests.
 
-.. _section-13:
+.. _section-14:
 
 4.0 - 2021-09-15
 ~~~~~~~~~~~~~~~~
@@ -493,7 +612,7 @@ Miscellaneous changes in ``webutil``.
 - ``webutil``: add misc Flask utilities and helpers in new
   ``flask_util`` module.
 
-.. _section-14:
+.. _section-15:
 
 3.1 - 2021-04-03
 ~~~~~~~~~~~~~~~~
@@ -508,7 +627,7 @@ Miscellaneous changes in ``webutil``.
 
   - Handle errors from access token request.
 
-.. _section-15:
+.. _section-16:
 
 3.0 - 2020-03-14
 ~~~~~~~~~~~~~~~~
@@ -578,7 +697,7 @@ Non-breaking changes:
   ``<div>``, eg as Bootstrap columns.
 - Add new ``image_file`` kwarg to ``StartHandler.button_html()``
 
-.. _section-16:
+.. _section-17:
 
 2.2 - 2019-11-01
 ~~~~~~~~~~~~~~~~
@@ -600,7 +719,7 @@ Non-breaking changes:
   `ujson <https://github.com/esnme/ultrajson/>`__ (built into App
   Engine) to speed up JSON parsing and encoding.
 
-.. _section-17:
+.. _section-18:
 
 2.0 - 2019-02-25
 ~~~~~~~~~~~~~~~~
@@ -616,7 +735,7 @@ Non-breaking changes:
 - webutil.logs: return HTTP 400 if ``start_time`` is before 2008-04-01
   (App Engine’s rough launch window).
 
-.. _section-18:
+.. _section-19:
 
 1.14 - 2018-11-12
 ~~~~~~~~~~~~~~~~~
@@ -629,7 +748,7 @@ Non-breaking changes:
   endpoint <https://developers.googleblog.com/2018/03/discontinuing-support-for-json-rpc-and.html>`__.
 - Other minor internal updates.
 
-.. _section-19:
+.. _section-20:
 
 1.13 - 2018-08-08
 ~~~~~~~~~~~~~~~~~
@@ -638,14 +757,14 @@ Non-breaking changes:
   form-encoded
   (`snarfed/bridgy#809 <https://github.com/snarfed/bridgy/issues/809>`__).
 
-.. _section-20:
+.. _section-21:
 
 1.12 - 2018-03-24
 ~~~~~~~~~~~~~~~~~
 
 - More Python 3 updates and bug fixes in webutil.util.
 
-.. _section-21:
+.. _section-22:
 
 1.11 - 2018-03-08
 ~~~~~~~~~~~~~~~~~
@@ -661,14 +780,14 @@ Non-breaking changes:
 - Add Python 3 support to webutil.util!
 - Add humanize dependency for webutil.logs.
 
-.. _section-22:
+.. _section-23:
 
 1.10 - 2017-12-10
 ~~~~~~~~~~~~~~~~~
 
 Mostly just internal changes to webutil to support granary v1.10.
 
-.. _section-23:
+.. _section-24:
 
 1.9 - 2017-10-24
 ~~~~~~~~~~~~~~~~
@@ -679,7 +798,7 @@ Mostly just internal changes to webutil to support granary v1.9.
 
   - Handle punctuation in error messages.
 
-.. _section-24:
+.. _section-25:
 
 1.8 - 2017-08-29
 ~~~~~~~~~~~~~~~~
@@ -702,14 +821,14 @@ Mostly just internal changes to webutil to support granary v1.9.
     from ``me`` parameter, `which is going
     away <https://github.com/aaronpk/IndieAuth.com/issues/167>`__.
 
-.. _section-25:
+.. _section-26:
 
 1.7 - 2017-02-27
 ~~~~~~~~~~~~~~~~
 
 - Updates to bundled webutil library, notably WideUnicode class.
 
-.. _section-26:
+.. _section-27:
 
 1.6 - 2016-11-21
 ~~~~~~~~~~~~~~~~
@@ -718,21 +837,21 @@ Mostly just internal changes to webutil to support granary v1.9.
   `oauth-dropins.readthedocs.io <http://oauth-dropins.readthedocs.io/>`__.
 - Fix Dropbox bug with fetching access token.
 
-.. _section-27:
+.. _section-28:
 
 1.5 - 2016-08-25
 ~~~~~~~~~~~~~~~~
 
 - Add `Medium <https://medium.com/>`__.
 
-.. _section-28:
+.. _section-29:
 
 1.4 - 2016-06-27
 ~~~~~~~~~~~~~~~~
 
 - Upgrade Facebook API from v2.2 to v2.6.
 
-.. _section-29:
+.. _section-30:
 
 1.3 - 2016-04-07
 ~~~~~~~~~~~~~~~~
@@ -741,7 +860,7 @@ Mostly just internal changes to webutil to support granary v1.9.
 - More consistent logging of HTTP requests.
 - Set up Coveralls.
 
-.. _section-30:
+.. _section-31:
 
 1.2 - 2016-01-11
 ~~~~~~~~~~~~~~~~
@@ -755,7 +874,7 @@ Mostly just internal changes to webutil to support granary v1.9.
 - Add developer setup and troubleshooting docs.
 - Set up CircleCI.
 
-.. _section-31:
+.. _section-32:
 
 1.1 - 2015-09-06
 ~~~~~~~~~~~~~~~~
@@ -763,7 +882,7 @@ Mostly just internal changes to webutil to support granary v1.9.
 - Flickr: split out flickr_auth.py file.
 - Add a number of utility functions to webutil.
 
-.. _section-32:
+.. _section-33:
 
 1.0 - 2015-06-27
 ~~~~~~~~~~~~~~~~
@@ -793,6 +912,18 @@ root directory:
 
 You can also use ``uv`` instead of ``pip``, but if you do, pass it
 ``--no-sources``.
+
+Now, run the tests to check that everything is set up ok:
+
+.. code:: shell
+
+   gcloud emulators firestore start --host-port=:8089 --database-mode=datastore-mode < /dev/null >& /dev/null &
+   python -m unittest discover
+
+The tests are in
+`oauth_dropins/tests/ <https://github.com/snarfed/oauth-dropins/tree/main/oauth_dropins/tests>`__.
+They need the Firestore emulator running on port 8089, since they use
+the real datastore, and they mock out HTTP requests to external sites.
 
 Run the demo app locally with
 `flask run <https://flask.palletsprojects.com/en/2.0.x/cli/#run-the-development-server>`__:
@@ -825,46 +956,50 @@ Here’s how to package, test, and ship a new release. (Note that this is
 `largely duplicated in granary’s readme
 too <https://github.com/snarfed/granary#release-instructions>`__.)
 
-1. Pull from remote to make sure we’re at head.
-   ``sh  git checkout main  git pull``
+1.  Pull from remote to make sure we’re at head.
+    ``sh  git checkout main  git pull``
 
-2. Bump the version number in ``pyproject.toml`` and ``docs/conf.py``.
-   ``git grep`` the old version number to make sure it only appears in
-   the changelog. Change the current changelog entry in ``README.md``
-   for this new version from *unreleased* to the current date.
+2.  Run the unit tests.
+    ``sh  source .venv/bin/activate.csh  gcloud emulators firestore start --host-port=:8089 --database-mode=datastore-mode < /dev/null >& /dev/null &  sleep 2s  python -m unittest discover  kill %1``
 
-3. Build the docs. If you added any new modules, add them to the
-   appropriate file(s) in ``docs/source/``. Then run
-   ``./docs/build.sh``. Check that the generated HTML looks fine by
-   opening ``docs/_build/html/index.html`` and looking around.
+3.  Bump the version number in ``pyproject.toml`` and ``docs/conf.py``.
+    ``git grep`` the old version number to make sure it only appears in
+    the changelog. Change the current changelog entry in ``README.md``
+    for this new version from *unreleased* to the current date.
 
-4. 
+4.  Build the docs. If you added any new modules, add them to the
+    appropriate file(s) in ``docs/source/``. Then run
+    ``./docs/build.sh``. Check that the generated HTML looks fine by
+    opening ``docs/_build/html/index.html`` and looking around.
 
-   .. code:: sh
+5.  
 
-      setenv ver X.Y
-      git commit -am "release v$ver"
+    .. code:: sh
 
-5. Upload to `test.pypi.org <https://test.pypi.org/>`__ for testing.
-   ``sh  uv build  twine upload -r pypitest dist/oauth_dropins-$ver.tar.gz dist/oauth_dropins-$ver-py3-none-any.whl``
+       setenv ver X.Y
+       git commit -am "release v$ver"
 
-6. Install from test.pypi.org.
-   ``sh  cd /tmp  python -m venv .venv  source .venv/bin/activate.csh  # mf2py 1.1.2 on test.pypi.org is broken :(  pip install mf2py  pip install -i https://test.pypi.org/simple --extra-index-url https://pypi.org/simple oauth-dropins``
+6.  Upload to `test.pypi.org <https://test.pypi.org/>`__ for testing.
+    ``sh  uv build  twine upload -r pypitest dist/oauth_dropins-$ver.tar.gz dist/oauth_dropins-$ver-py3-none-any.whl``
 
-7. Tag the release in git. In the tag message editor, delete the
-   generated comments at bottom, leave the first line blank (to omit the
-   release “title” in github), put ``### Notable changes`` on the second
-   line, then copy and paste this version’s changelog contents below it.
-   ``sh  git tag -a v$ver --cleanup=verbatim  git push  git push --tags``
+7.  Install from test.pypi.org.
+    ``sh  cd /tmp  python -m venv .venv  source .venv/bin/activate.csh  # mf2py 1.1.2 on test.pypi.org is broken :(  pip install mf2py  'pip' install -i https://test.pypi.org/simple --extra-index-url https://pypi.org/simple oauth-dropins``
 
-8. `Click here to draft a new release on
-   GitHub. <https://github.com/snarfed/oauth-dropins/releases/new>`__
-   Enter ``vX.Y`` in the *Tag version* box. Leave *Release title* empty.
-   Copy ``### Notable changes`` and the changelog contents into the
-   description text box.
+8.  Tag the release in git. In the tag message editor, delete the
+    generated comments at bottom, leave the first line blank (to omit
+    the release “title” in github), put ``### Notable changes`` on the
+    second line, then copy and paste this version’s changelog contents
+    below it.
+    ``sh  git tag -a v$ver --cleanup=verbatim  git push  git push --tags``
 
-9. Upload to `pypi.org <https://pypi.org/>`__!
-   ``sh  twine upload dist/oauth_dropins-$ver.tar.gz dist/oauth_dropins-$ver-py3-none-any.whl``
+9.  `Click here to draft a new release on
+    GitHub. <https://github.com/snarfed/oauth-dropins/releases/new>`__
+    Enter ``vX.Y`` in the *Tag version* box. Leave *Release title*
+    empty. Copy ``### Notable changes`` and the changelog contents into
+    the description text box.
+
+10. Upload to `pypi.org <https://pypi.org/>`__!
+    ``sh  twine upload dist/oauth_dropins-$ver.tar.gz dist/oauth_dropins-$ver-py3-none-any.whl``
 
 Related work
 ------------
