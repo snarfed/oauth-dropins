@@ -121,6 +121,17 @@ The following methods are optional. Auth entity classes usually implement at lea
 Changelog
 ---
 
+### 10.0 - unreleased
+
+_Breaking changes:_
+
+* Drop support for Python 3.9 and 3.10. Python 3.11 is now the minimum.
+* `patreon`:
+  * `Membership` is now a `StrEnum`, so `str()` returns its value, eg `paid`, instead of eg `Membership.PAID`.
+
+_Non-breaking changes:_
+
+
 ### 9.0 - 2026-12-26
 
 _Breaking changes:_

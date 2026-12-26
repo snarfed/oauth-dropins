@@ -16,14 +16,14 @@ Documentation = 'https://oauth-dropins.readthedocs.io/'
 
 [project]
 name = 'oauth-dropins'
-version = '9.0'
+version = '10.0'
 description = 'Drop-in OAuth Flask views for many popular sites.'
 readme = 'README.md'
 authors = [
     { name='Ryan Barrett', email='oauth-dropins@ryanb.org' },
 ]
 license = 'CC0-1.0'
-requires-python = '>=3.9'
+requires-python = '>=3.11'
 keywords = ['oauth', 'appengine']
 classifiers = [
     'Development Status :: 5 - Production/Stable',
@@ -32,7 +32,7 @@ classifiers = [
     'Topic :: Software Development :: Libraries :: Python Modules',
     'Environment :: Web Environment',
     'Programming Language :: Python :: 3',
-    'Programming Language :: Python :: 3.9',
+    'Programming Language :: Python :: 3.11',
 ]
 
 dependencies = [

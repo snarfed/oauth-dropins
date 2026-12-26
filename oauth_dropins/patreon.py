@@ -2,7 +2,7 @@
 
 https://docs.patreon.com/#oauth
 """
-from enum import Enum
+from enum import StrEnum
 import logging
 
 from flask import request
@@ -39,7 +39,7 @@ ALL_SCOPES = (
 )
 
 
-class Membership(str, Enum):
+class Membership(StrEnum):
   """A user's membership in the OAuth client's campaign."""
   PAID = 'paid'
   FREE = 'free'

@@ -119,6 +119,9 @@ class PatreonTest(testutil.TestCase):
                        token_json=json_dumps({'access_token': 'towkin'}))
     self.assertEqual(BearerToken('towkin'), auth.session().auth)
 
+  def test_membership_str(self):
+    self.assertEqual(['paid', 'free', 'former'], [str(m) for m in Membership])
+
   def test_parse_membership(self):
     for expected, attrs in (
         (Membership.PAID, {'patron_status': 'active_patron',

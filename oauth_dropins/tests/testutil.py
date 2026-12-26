@@ -11,8 +11,4 @@ class TestCase(testutil.TestCase):
 
     requests.post('http://0.0.0.0:8089/reset').raise_for_status()
 
-    self.ndb_context = ndb_client.context()
-    self.ndb_context.__enter__()
-
-  def tearDown(self):
-    self.ndb_context.__exit__(None, None, None)
+    self.enterContext(ndb_client.context())

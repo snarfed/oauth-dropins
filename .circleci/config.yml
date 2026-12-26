@@ -93,6 +93,6 @@ workflows:
           python: '3.14'
           deps: pinned
       - build:
-          name: python-3.9-lowest-direct
-          python: '3.9'
+          name: python-3.11-lowest-direct
+          python: '3.11'
           deps: lowest-direct
