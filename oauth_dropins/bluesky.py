@@ -173,6 +173,15 @@ class BlueskyAuth(models.BaseAuth):
     elif self.dpop_token:
       return TokenSerializer().loads(self.dpop_token).access_token
 
+  def scope(self):
+    """
+    Returns:
+      str: space-separated scopes granted to the OAuth token, or None if there's no
+      OAuth token or its scopes are unknown
+    """
+    if self.dpop_token:
+      return TokenSerializer().loads(self.dpop_token).scope
+
   def user_display_name(self):
     """
     Returns:
@@ -530,10 +539,19 @@ class OAuthCallback(views.Callback):
         error(f'{code} {body}')
       raise
 
+    # don't let a login with narrower scopes, eg just atproto, clobber an existing
+    # token with broader scopes
+    dpop_token = TokenSerializer().dumps(token)
+    existing = BlueskyAuth.get_by_id(login.did)
+    if (existing and existing.pds_url == pds_url
+        and set((existing.scope() or '').split()) > set((token.scope or '').split())):
+      logger.info(f'Keeping existing token with broader scope {existing.scope()} , not {token.scope}')
+      dpop_token = existing.dpop_token
+
     profile['$type'] = 'app.bsky.actor.defs#profileViewDetailed'
     auth = BlueskyAuth(id=login.did,
                        pds_url=pds_url,
-                       dpop_token=TokenSerializer().dumps(token),
+                       dpop_token=dpop_token,
                        user_json=util.json_dumps(profile))
     auth.put()
     return self.finish(auth, state=login.state)

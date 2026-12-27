@@ -273,7 +273,8 @@ class BlueskyTest(testutil.TestCase):
   ])
   @patch('arroba.did.resolve', return_value=DID_DOC)
   @patch('arroba.did.resolve_handle', return_value='did:plc:alice')
-  def test_oauth_start_and_callback(self, *_):
+  def oauth_login(self, *_):
+    """Runs a full OAuth login that returns access token towkin, scope atproto."""
     base_url = 'https://app.example/'
     resp = self.client.post('/oauth/start', base_url=base_url,
                             data={'handle': 'alice.com'})
@@ -289,7 +290,41 @@ class BlueskyTest(testutil.TestCase):
       'iss': 'https://auth.example',
     })
     self.assertEqual(302, resp.status_code, resp.get_data(as_text=True))
-    self.assertEqual('towkin', BlueskyAuth.get_by_id('did:plc:alice').access_token())
+
+  def test_oauth_start_and_callback(self):
+    self.oauth_login()
+    auth = BlueskyAuth.get_by_id('did:plc:alice')
+    self.assertEqual('towkin', auth.access_token())
+    self.assertEqual('atproto', auth.scope())
+
+  def test_oauth_callback_existing_token(self):
+    for scope, pds_url, expected in (
+        ('atproto repo:app.example.post', 'https://pds.alice/', 'existing'),
+        # not broader
+        ('atproto', 'https://pds.alice/', 'towkin'),
+        ('repo:app.example.post', 'https://pds.alice/', 'towkin'),
+        (None, 'https://pds.alice/', 'towkin'),
+        # account has since migrated
+        ('atproto repo:app.example.post', 'https://old.pds/', 'towkin'),
+    ):
+      with self.subTest(scope=scope, pds_url=pds_url):
+        for login in BlueskyLogin.query():
+          login.key.delete()
+        self.client = app.test_client()
+
+        token = DPoPToken(access_token='existing', scope=scope,
+                          _dpop_key=DPoPKey.generate())
+        BlueskyAuth(id='did:plc:alice', pds_url=pds_url, user_json='{}',
+                    dpop_token=TokenSerializer().dumps(token)).put()
+
+        self.oauth_login()
+        auth = BlueskyAuth.get_by_id('did:plc:alice')
+        self.assertEqual(expected, auth.access_token())
+        self.assertEqual('https://pds.alice/', auth.pds_url)
+        self.assertEqual('alice.com', auth.user_display_name())
+
+  def test_scope_no_oauth_token(self):
+    self.assertIsNone(BlueskyAuth(id='did:plc:alice', password='x').scope())
 
   @patch.object(requests.Session, 'get')
   def test_oauth_callback_started_in_other_browser(self, mock_get):
