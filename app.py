@@ -23,6 +23,8 @@ CACHE_CONTROL = {'Cache-Control': 'public, max-age=3600'}  # 1 hour
 app = Flask(__name__, static_folder=None)
 app.json.compact = False
 app.config.from_pyfile('config.py')
+app.after_request(flask_util.default_modern_headers)
+app.post(flask_util.CSP_REPORT_PATH)(flask_util.csp_report)
 app.wsgi_app = flask_util.ndb_context_middleware(
     app.wsgi_app, client=appengine_config.ndb_client)
 
@@ -45,15 +47,12 @@ SITES = {name: importlib.import_module(f'oauth_dropins.{name}') for name in (
     'bluesky',
     'disqus',
     'dropbox',
-    'facebook',
     'flickr',
     'github',
     'google_signin',
     'indieauth',
-    'instagram',
-    'linkedin',
     'mastodon',
-    'meetup',
+    'patreon',
     'pixelfed',
     'reddit',
     'threads',

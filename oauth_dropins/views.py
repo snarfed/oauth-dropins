@@ -15,9 +15,13 @@ import urllib.parse
 from flask import redirect, request, session
 from flask.views import View
 from google.cloud.ndb.key import Key
-from webutil import util
+from markupsafe import Markup
+from webutil import flask_util, util
 
 LOGINS_SESSION_KEY = 'oauth-dropins.logins'
+STATES_SESSION_KEY = 'oauth-dropins.states'
+# to keep the session cookie small
+MAX_STATES = 10
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +128,21 @@ class Start(BaseView):
     """
     raise NotImplementedError()
 
+  def save_state(self, state):
+    """Records in the session that this browser started this login.
+
+    :meth:`Callback.pop_state` checks this. Otherwise, an attacker could start a
+    login themselves and get someone else to finish it, or vice versa.
+
+    Args:
+      state (str): ``state`` query parameter sent to the OAuth service
+    """
+    states = session.get(STATES_SESSION_KEY, [])
+    session[STATES_SESSION_KEY] = (states + [state])[-MAX_STATES:]
+
   @classmethod
   def button_html(cls, to_path, form_classes='', form_method='post',
-                  form_extra='', image_prefix='', image_file=None,
+                  form_extra=Markup(''), image_prefix='', image_file=None,
                   input_style='', scopes='', outer_classes=''):
     """Returns an HTML string with a login form and button for this site.
 
@@ -136,8 +152,8 @@ class Start(BaseView):
       form_classes (str): optional, HTML classes to add to the outer <div>
       form_method (str): optional, form action ie HTTP method, eg 'get';
         defaults to 'post'
-      form_extra (str): optional, extra HTML to insert inside the <form>
-        before the button
+      form_extra (markupsafe.Markup): optional, extra HTML to insert inside the
+        <form> before the button
       scopes (str): optional, OAuth scopes to override site's default(s)
       image_prefix (str): optional, prefix to add to the beginning of image
         URL path, eg '/oauth_dropins/'
@@ -145,26 +161,27 @@ class Start(BaseView):
       input_style (str): optional, inline style to apply to the button <input>
 
     Returns:
-      str:
+      markupsafe.Markup:
     """
+    assert isinstance(form_extra, Markup), form_extra
+
     if image_file is None:
       image_file = f'{cls.NAME}_2x.png'
-    vars = locals()
-    vars.update({
-      'label': cls.LABEL,
-      'image': urllib.parse.urljoin(image_prefix, image_file),
-    })
-    html = f"""<form method="{vars['form_method']}" action="{vars['to_path']}" class="{vars['form_classes']}">
+    html = Markup("""<form method="{form_method}" action="{to_path}" class="{form_classes}">
   <nobr>
-    {vars['form_extra']}
-    <input type="image" height="50" title="{vars['label']}" class="shadow"
-           src="{vars['image']}" style="{vars['input_style']}" />
-    <input name="scope" type="hidden" value="{vars['scopes']}">
+    {form_extra}
+    <input type="image" height="50" title="{label}" class="shadow"
+           src="{image}" style="{input_style}" />
+    <input name="scope" type="hidden" value="{scopes}">
   </nobr>
 </form>
-"""
+""").format(form_method=form_method, to_path=to_path, form_classes=form_classes,
+           form_extra=form_extra, label=cls.LABEL,
+           image=urllib.parse.urljoin(image_prefix, image_file),
+           input_style=input_style, scopes=scopes)
     if outer_classes:
-      html = f'<div class="{outer_classes}">{html}</div>'
+      html = Markup('<div class="{classes}">{html}</div>').format(
+        classes=outer_classes, html=html)
     return html
 
 
@@ -182,6 +199,21 @@ class Callback(BaseView):
   The auth entity and optional state parameter provided to Start will be
   passed to :meth:`finish` or as query parameters to the redirect URL.
   """
+
+  def pop_state(self, state):
+    """Removes a login's state from the session.
+
+    Returns HTTP 400 if it's not there, ie if this browser didn't start this login.
+    See :meth:`Start.save_state`.
+
+    Args:
+      state (str): ``state`` query parameter from the OAuth service
+    """
+    states = session.get(STATES_SESSION_KEY, [])
+    if state not in states:
+      flask_util.error('This login expired or was started in a different browser. Please try again.')
+
+    session[STATES_SESSION_KEY] = [s for s in states if s != state]
 
   def finish(self, auth_entity, state=None):
     """Called when the OAuth flow is complete. Clients may override.
@@ -210,8 +242,8 @@ class Callback(BaseView):
         logger.info('access_token() not implemented')
 
       try:
-        token = auth_entity.refresh_token
-        params.append(('refresh_token', token))
+        if token := auth_entity.refresh_token:
+          params.append(('refresh_token', token))
       except AttributeError:
         logger.info('refresh_token not included')
 
@@ -222,9 +254,8 @@ class Callback(BaseView):
       session.modified = True
       session.permanent = True
 
-    url = util.add_query_params(self.to_path, params)
-    logger.info(f'Finishing OAuth flow: redirecting to {url}')
-    return redirect(url)
+    logger.info(f'Finishing OAuth flow: redirecting to {self.to_path} with {util.redact(dict(params))}')
+    return redirect(util.add_query_params(self.to_path, params))
 
 
 def get_logins():

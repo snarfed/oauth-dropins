@@ -3,6 +3,19 @@
 Use :class:`PasswordStart` and :class:`PasswordCallback` for app password,
 class:`OAuthStart` and :class:`OAuthCallback` for OAuth.
 
+OAuth clients are public by default. Confidential clients get longer-lived
+sessions, eg on the reference PDS, tokens can be refreshed up to 2y instead of
+only 2 weeks. To use a confidential client, generate a private key into a
+``bluesky_oauth_private_jwk`` file in your app's directory, eg (fill in `kid`!)::
+
+  python -c "from jwskate import Jwk; print(Jwk.generate(alg='ES256', kid='...').to_json())" > bluesky_oauth_private_jwk
+
+If that file exists, :data:`CLIENT_METADATA_TEMPLATE` declares a confidential
+client with its public key, and OAuth requests are signed with it. Keep the key
+stable; changing or removing it may invalidate existing sessions.
+
+https://atproto.com/specs/oauth#confidential-client-authentication
+https://atproto.com/specs/oauth#tokens-and-session-lifetime
 https://atproto.com/specs/xrpc#:~:text=App,passwords
 https://docs.bsky.app/docs/advanced-guides/oauth-client
 https://atproto.com/specs/oauth
@@ -17,13 +30,16 @@ from urllib.parse import quote, urljoin, urlparse
 import arroba.did
 from flask import redirect, request
 from google.cloud import ndb
+from jwskate import Jwk
 from lexrpc import Client
+from markupsafe import Markup
 import requests
 from requests_oauth2client import (
   AuthorizationRequestSerializer,
   OAuth2Client,
   OAuth2Error,
   OAuth2AccessTokenAuth,
+  PrivateKeyJwt,
   TokenSerializer,
 )
 from webutil import flask_util, util
@@ -34,7 +50,9 @@ from . import views, models
 
 logger = logging.getLogger(__name__)
 
+# https://github.com/snarfed/arroba/#configuration
 os.environ.setdefault('PLC_HOST', 'plc.directory')
+os.environ.setdefault('APPVIEW_HOST', 'api.bsky.app')
 
 # https://docs.bsky.app/docs/advanced-guides/oauth-client#client-and-server-metadata
 PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource'
@@ -54,9 +72,22 @@ CLIENT_METADATA_TEMPLATE = {
     'refresh_token',
   ],
   'response_types': ['code'],
-  'scope': 'atproto transition:generic',
+  'scope': 'atproto',
   'token_endpoint_auth_method': 'none',
 }
+
+# Private key for confidential clients. See module docstring.
+PRIVATE_JWK = None
+if private_jwk := util.read('bluesky_oauth_private_jwk'):
+  PRIVATE_JWK = Jwk(util.json_loads(private_jwk))
+  CLIENT_METADATA_TEMPLATE.update({
+    'token_endpoint_auth_method': 'private_key_jwt',
+    'token_endpoint_auth_signing_alg': PRIVATE_JWK.alg,
+    'jwks': {'keys': [dict(PRIVATE_JWK.public_jwk())]},
+  })
+  logger.info(f'Using confidential OAuth client with key {PRIVATE_JWK.kid}')
+else:
+  logger.info('No bluesky_oauth_private_jwk file, using public OAuth client')
 
 _APP_CLIENT_METADATA = {
   **CLIENT_METADATA_TEMPLATE,
@@ -91,6 +122,10 @@ class BlueskyLogin(ndb.Model):
 
   Stores a serialized :class:`requests_oauth2client.AuthorizationRequest` across
   HTTP requests.
+
+  Note that this is bound to the OAuth client id that created it! If you try to
+  use it to make authenticated requests with a different client id,
+  eg prod vs localhost, it won't work.
   """
   state = ndb.TextProperty()
   did = ndb.StringProperty(required=True)
@@ -103,7 +138,7 @@ class BlueskyLogin(ndb.Model):
 
   @classmethod
   def load(cls, id):
-    if not util.is_int(id):
+    if not util.is_int(id) or int(id) <= 0:
       error(f'State {id} not found')
 
     login = cls.get_by_id(int(id))
@@ -135,6 +170,17 @@ class BlueskyAuth(models.BaseAuth):
     """
     if self.session:
       return self.session.get('accessJwt')
+    elif self.dpop_token:
+      return TokenSerializer().loads(self.dpop_token).access_token
+
+  def scope(self):
+    """
+    Returns:
+      str: space-separated scopes granted to the OAuth token, or None if there's no
+      OAuth token or its scopes are unknown
+    """
+    if self.dpop_token:
+      return TokenSerializer().loads(self.dpop_token).scope
 
   def user_display_name(self):
     """
@@ -173,7 +219,12 @@ class BlueskyAuth(models.BaseAuth):
                   headers=headers())
 
   def _api(self, **kwargs):
-    """
+    """Returns an app password based :class:`lexrpc.Client` for this user.
+
+    Backs :meth:`models.BaseAuth.api`. Only supports app passwords, ie
+    :attr:`session` or :attr:`password`, not OAuth! For OAuth, use
+    :meth:`oauth_api`.
+
     Args:
       kwargs: passed to the :class:`lexrpc.Client` constructor
 
@@ -217,10 +268,13 @@ class BlueskyAuth(models.BaseAuth):
     logger.info(f'Logging into {pds_url} as {did}...')
     client = Client(address=pds_url, requests_session=util.session,
                     headers=headers(), **kwargs)
-    resp = client.com.atproto.server.createSession({
+    client.com.atproto.server.createSession({
       'identifier': handle,
       'password': password,
     })
+    if (session_did := client.session.get('did')) != did:
+      error(f'{pds_url} returned session for {session_did}, expected {did}')
+
     return client
 
 
@@ -233,11 +287,13 @@ class StartBase(views.Start):
   @classmethod
   def button_html(cls, *args, handle=None, **kwargs):
     if handle:
-      input = f'<input name="handle" type="hidden" value="{handle}" />'
+      input = Markup('<input name="handle" type="hidden" value="{}" />').format(handle)
     else:
-      input = f'<input name="handle" type="text" class="form-control" placeholder="{cls.LABEL} handle" required style="width: 135px; height: 50px; display:inline;" />'
+      input = Markup('<input name="handle" type="text" class="form-control" placeholder="{} handle" required style="width: 135px; height: 50px; display:inline;" />').format(cls.LABEL)
 
-    kwargs['form_extra'] = kwargs.get('form_extra', '') + input
+    form_extra = kwargs.get('form_extra', Markup(''))
+    assert isinstance(form_extra, Markup), form_extra
+    kwargs['form_extra'] = form_extra + input
     return super().button_html(
       *args,
       image_file='bluesky_logotype.png' if handle else 'bluesky_logo.png',
@@ -264,12 +320,16 @@ class PasswordCallback(views.Callback):
       logger.warning(f'Login failed: {e}')
       return self.finish(None, state=state)
 
+    did = client.session['did']
     profile = {
       '$type': 'app.bsky.actor.defs#profileViewDetailed',
-      **client.app.bsky.actor.getProfile(actor=handle)
+      **client.app.bsky.actor.getProfile(actor=did)
     }
+    if profile.get('did') != did:
+      flask_util.error(f"Profile DID {profile.get('did')} doesn't match {did}")
+
     auth = BlueskyAuth(
-      id=profile['did'],
+      id=did,
       password=password,
       pds_url=client.address,
       user_json=util.json_dumps(profile),
@@ -313,6 +373,9 @@ def pds_for_did(did):
 def oauth_client_for_pds(client_metadata, pds_url, redirect_uri=None):
   """Discovers a PDS's OAuth endpoints and creates a client.
 
+  If ``client_metadata``'s ``token_endpoint_auth_method`` is ``private_key_jwt``,
+  the client is confidential and authenticates with :data:`PRIVATE_JWK`.
+
   Args:
     client_metadata (dict)
     pds_url (str)
@@ -337,14 +400,19 @@ def oauth_client_for_pds(client_metadata, pds_url, redirect_uri=None):
   if not redirect_uri:
     redirect_uri = client_metadata['redirect_uris'][0]
 
+  # localhost clients are always public
+  auth = client_id
   if request.host.split(':')[0] in ('localhost', '127.0.0.1'):
     redirect_uri = urljoin('http://127.0.0.1:8080', urlparse(redirect_uri).path)
-    scope = quote(CLIENT_METADATA_TEMPLATE['scope'])
-    client_id = f'http://localhost?redirect_uri={redirect_uri}&scope={scope}'
+    scope = quote(client_metadata['scope'])
+    auth = f'http://localhost?redirect_uri={redirect_uri}&scope={scope}'
+  elif client_metadata.get('token_endpoint_auth_method') == 'private_key_jwt':
+    assert PRIVATE_JWK, 'to use a confidential client, generate a key in the bluesky_oauth_private_jwk file'
+    auth = PrivateKeyJwt(client_id, PRIVATE_JWK, aud=auth_server)
 
   return OAuth2Client.from_discovery_endpoint(
     urljoin(auth_server, RESOURCE_METADATA_PATH),
-    client_id=client_id,
+    auth=auth,
     redirect_uri=redirect_uri,
     dpop_bound_access_tokens=True,
   )
@@ -360,10 +428,8 @@ class OAuthStart(StartBase):
   CLIENT_METADATA = None
   SCOPE = CLIENT_METADATA_TEMPLATE['scope']
 
-  # available scopes as of Feb 2025:
-  # atproto, transition:generic, transition:chat.bsky
-  # https://bsky.social/.well-known/oauth-authorization-server
-  DEFAULT_SCOPE = 'atproto transition:generic'
+  # https://atproto.com/specs/permission
+  DEFAULT_SCOPE = 'atproto'
   SCOPE_SEPARATOR = ' '
 
   def redirect_url(self, state=None, handle=None):
@@ -413,6 +479,7 @@ class OAuthStart(StartBase):
 
     serialized = AuthorizationRequestSerializer().dumps(authz_request)
     BlueskyLogin(key=login_key, state=state, did=did, authz_request=serialized).put()
+    self.save_state(str(login_key.id()))
 
     return par_request.uri
 
@@ -444,6 +511,7 @@ class OAuthCallback(views.Callback):
 
     if not login:
       error('Missing login')
+    self.pop_state(state_id)
 
     pds_url = pds_for_did(login.did)
     client = oauth_client_for_pds(self.CLIENT_METADATA, pds_url,
@@ -461,22 +529,29 @@ class OAuthCallback(views.Callback):
       error(f'Started login with {login.did} but authenticated {token.sub}')
 
     # get user profile
-    # https://docs.bsky.app/docs/advanced-guides/oauth-client#callback-and-access-token-request
-    auth = OAuth2AccessTokenAuth(client=client, token=token)
-    pds_client = Client(pds_url, auth=auth, requests_session=util.session,
-                        headers=headers())
+    appview = Client(f'https://{os.getenv("APPVIEW_HOST")}',
+                     requests_session=util.session, headers=headers())
     try:
-      profile = pds_client.app.bsky.actor.getProfile(actor=login.did)
+      profile = appview.app.bsky.actor.getProfile(actor=login.did)
     except BaseException as e:
       code, body = util.interpret_http_exception(e)
       if code:
         error(f'{code} {body}')
       raise
 
+    # don't let a login with narrower scopes, eg just atproto, clobber an existing
+    # token with broader scopes
+    dpop_token = TokenSerializer().dumps(token)
+    existing = BlueskyAuth.get_by_id(login.did)
+    if (existing and existing.pds_url == pds_url
+        and set((existing.scope() or '').split()) > set((token.scope or '').split())):
+      logger.info(f'Keeping existing token with broader scope {existing.scope()} , not {token.scope}')
+      dpop_token = existing.dpop_token
+
     profile['$type'] = 'app.bsky.actor.defs#profileViewDetailed'
     auth = BlueskyAuth(id=login.did,
                        pds_url=pds_url,
-                       dpop_token=TokenSerializer().dumps(token),
+                       dpop_token=dpop_token,
                        user_json=util.json_dumps(profile))
     auth.put()
     return self.finish(auth, state=login.state)

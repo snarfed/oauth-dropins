@@ -156,13 +156,10 @@ class Callback(views.Callback):
       # (the value here doesn't actually matter since it's requested server side.)
       'redirect_uri': request.base_url,
     }
-    resp = util.requests_post(GET_ACCESS_TOKEN_URL,
-                              data=urllib.parse.urlencode(data))
+    resp = util.requests_post(GET_ACCESS_TOKEN_URL, data=data)
     resp.raise_for_status()
-    resp = resp.text
-    logger.debug(f'Access token response: {resp}')
-
-    resp = urllib.parse.parse_qs(resp)
+    resp = urllib.parse.parse_qs(resp.text)
+    logger.debug(f'Access token response: {util.redact(resp)}')
 
     error = resp.get('error')
     if error:

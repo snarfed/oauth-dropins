@@ -16,6 +16,7 @@ from urllib.parse import quote_plus, unquote, urlencode, urljoin, urlparse, urlu
 
 from flask import request
 from google.cloud import ndb
+from markupsafe import Markup
 import requests
 from webutil import appengine_info, flask_util, util
 from webutil.util import (
@@ -86,6 +87,23 @@ AUTH_CODE_API = '&'.join((
 ACCESS_TOKEN_API = '/oauth/token'
 
 
+def add_instance_param(url, instance):
+  """Adds an instance to a callback URL, so that each instance's is different.
+
+  Otherwise, a malicious instance could send a user to a different instance to log
+  in, and we'd send that other instance's auth code to the malicious one.
+  https://datatracker.ietf.org/doc/html/rfc9700#section-4.4
+
+  Args:
+    url (str): callback URL
+    instance (str): instance base URL, eg https://mastodon.social/
+
+  Returns:
+    str:
+  """
+  return util.add_query_params(url, [('instance', urlparse(instance).netloc)])
+
+
 class MastodonApp(ndb.Model):
   """A Mastodon API OAuth2 app registered with a specific instance."""
   instance = ndb.StringProperty(required=True)  # URL, eg https://mastodon.social/
@@ -110,7 +128,7 @@ class MastodonLogin(ndb.Model):
 
   @classmethod
   def load(cls, id):
-    if not util.is_int(id):
+    if not util.is_int(id) or int(id) <= 0:
       flask_util.error(f'State {id} not found')
 
     login = cls.get_by_id(int(id))
@@ -289,8 +307,7 @@ class Start(views.Start):
       logger.info('Error', exc_info=True)
       resp = None
 
-    is_json = resp and resp.headers.get('Content-Type', '').strip().startswith(
-      'application/json')
+    is_json = resp and util.content_type(resp) == 'application/json'
     if is_json:
       logger.debug(resp.text)
     if (not resp or not resp.ok or not is_json or
@@ -313,11 +330,21 @@ class Start(views.Start):
       # disambiguate different apps in dev_appserver, since their app_url will
       # always be localhost
       query = query.filter(self.APP_CLASS.app_name == app_name)
-    app = query.get()
 
+    app = max(query.fetch(), key=lambda app: app.created_at, default=None)
     if app:
       if self.EXPIRE_APPS_BEFORE and app.created_at < self.EXPIRE_APPS_BEFORE:
         logging.info(f'Creating new client app for {instance} because existing app {app.key} was created before EXPIRE_APPS_BEFORE {self.EXPIRE_APPS_BEFORE}')
+        app = None
+      elif 'Sharkey' in (resp.json().get('version') or ''):
+        # Sharkey's client_id is actually a Misskey auth session URL, base64 encoded.
+        # sessions only work for one login, so we can't reuse it. determined from
+        # Sharkey's code and Misskey's docs
+        # https://activitypub.software/TransFem-org/Sharkey/-/blob/2025.4.8/packages/backend/src/server/api/mastodon/endpoints/apps.ts#L107
+        # https://activitypub.software/TransFem-org/Sharkey/-/blob/2025.4.8/packages/backend/src/server/api/endpoints/auth/session/userkey.ts#L115-L116
+        # https://misskey-hub.net/en/docs/for-developers/api/token/app/#_3-obtaining-an-accesstoken
+        # https://github.com/snarfed/bridgy-fed/issues/1955
+        logging.info(f"Creating new client app for {instance} because Sharkey apps can't be reused")
         app = None
       elif MastodonAuth.query(MastodonAuth.app == app.key).get() == None:
         # we haven't used this OAuth app to get an access token yet, and
@@ -334,9 +361,10 @@ class Start(views.Start):
     logger.info(f'Starting OAuth for {self.LABEL} instance {instance}')
     app_data = json_loads(app.data)
     login_id = MastodonLogin(app=app.key, state=state or '').put().id()
+    self.save_state(str(login_id))
     return urljoin(instance, AUTH_CODE_API % {
       'client_id': app_data['client_id'],
-      'redirect_uri': quote_plus(self.to_url()),
+      'redirect_uri': quote_plus(add_instance_param(self.to_url(), instance)),
       'state': str(login_id),
       'scope': self.scope,
     })
@@ -356,9 +384,9 @@ class Start(views.Start):
     """
     logger.info(f"first time we've seen {self.LABEL} instance {instance} with app {app_name} {app_url}! registering an API app.")
 
-    redirect_uris = {urljoin(request.host_url, path)
-                     for path in set(self.REDIRECT_PATHS)}
-    redirect_uris.add(self.to_url())
+    urls = {urljoin(request.host_url, path) for path in self.REDIRECT_PATHS}
+    urls.add(self.to_url())
+    redirect_uris = {add_instance_param(url, instance) for url in urls}
 
     resp = util.requests_post(
       urljoin(instance, REGISTER_APP_API),
@@ -378,7 +406,7 @@ class Start(views.Start):
     resp.raise_for_status()
 
     app_data = json_loads(resp.text)
-    logger.info(f'Got {app_data}')
+    logger.info(f'Got {util.redact(app_data)}')
 
     # generate a client_credential token (without expiration) to
     # prevent Mastodon from garbage collecting this OAuth client
@@ -388,11 +416,10 @@ class Start(views.Start):
       'client_id': app_data['client_id'],
       'client_secret': app_data['client_secret'],
     }
-    resp = util.requests_post(urljoin(instance, ACCESS_TOKEN_API),
-                              data=urlencode(data))
+    resp = util.requests_post(urljoin(instance, ACCESS_TOKEN_API), data=data)
     if resp.ok:
       resp_json = resp.json()
-      logger.info(f'Got client_credential: {json_dumps(resp_json)}')
+      logger.info(f'Got client_credential: {util.redact(resp_json)}')
       if token := resp_json.get('access_token'):
         app_data['client_credentials_token'] = token
 
@@ -401,8 +428,10 @@ class Start(views.Start):
 
   @classmethod
   def button_html(cls, *args, **kwargs):
-    kwargs['form_extra'] = kwargs.get('form_extra', '') + f"""
-<input type="url" name="instance" class="form-control" placeholder="{cls.LABEL} instance" scheme="https" required style="width: 135px; height: 50px; display:inline;" />"""
+    form_extra = kwargs.get('form_extra', Markup(''))
+    assert isinstance(form_extra, Markup), form_extra
+    kwargs['form_extra'] = form_extra + Markup("""
+<input type="url" name="instance" class="form-control" placeholder="{} instance" scheme="https" required style="width: 135px; height: 50px; display:inline;" />""").format(cls.LABEL)
     return super(Start, cls).button_html(
       *args, input_style='background-color: #EBEBEB; padding: 5px', **kwargs)
 
@@ -422,15 +451,21 @@ class Callback(views.Callback):
         logger.info(f"User declined: {request.values.get('error_description')}")
         state = request.values.get('state')
         if state:
-          login = MastodonLogin.load(state)
-        return self.finish(None, state=login.state)
+          state = MastodonLogin.load(state).state
+        return self.finish(None, state=state)
       else:
         flask_util.error(f'{error} {desc}')
 
     login = MastodonLogin.load(request.values['state'])
+    self.pop_state(request.values['state'])
     app = login.app.get()
     assert app
     app_data = json_loads(app.data)
+
+    # check that this came from the instance that we sent the user to
+    host = urlparse(app.instance).netloc
+    if request.args.get('instance') != host:
+      flask_util.error(f'Expected login from {host}. Please try again.')
 
     # extract auth code and request access token
     auth_code = request.values['code']
@@ -441,22 +476,26 @@ class Callback(views.Callback):
       'client_secret': app_data['client_secret'],
       # redirect_uri here must be the same in the oauth code request!
       # (the value here doesn't actually matter since it's requested server side.)
-      'redirect_uri': request.base_url,
+      'redirect_uri': add_instance_param(request.base_url, app.instance),
     }
     resp = util.requests_post(
-      urljoin(app.instance, ACCESS_TOKEN_API), data=urlencode(data),
+      urljoin(app.instance, ACCESS_TOKEN_API), data=data,
       # Pixelfed requires this
       headers={'Content-Type': 'application/x-www-form-urlencoded'})
     resp.raise_for_status()
     resp_json = resp.json()
-    logger.debug(f'Access token response: {resp_json}')
+    logger.debug(f'Access token response: {util.redact(resp_json)}')
     if resp_json.get('error'):
       flask_util.error(resp_json)
 
     access_token = resp_json['access_token']
     user = self.AUTH_CLASS(app=app.key, access_token_str=access_token).get(VERIFY_API).json()
     logger.debug(f'User: {user}')
-    address = f"@{user['username']}@{urlparse(app.instance).netloc}"
+
+    if (uri := user.get('uri')) and urlparse(uri).netloc != host:
+      flask_util.error(f"{uri} isn't on {host}")
+
+    address = f"@{user['username']}@{host}"
     auth = self.AUTH_CLASS(id=address, app=app.key, access_token_str=access_token,
                            user_json=json_dumps(user))
     auth.put()

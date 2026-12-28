@@ -1,6 +1,10 @@
 /* CSS shared by oauth-dropins, granary, Bridgy, etc. Some is used in util.js.
  */
 
+body, .tooltip, .popover {
+  font-family: Helvetica, Arial, sans-serif;
+}
+
 #messages {
   position: fixed;
   width: 100%;

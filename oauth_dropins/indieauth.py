@@ -3,13 +3,15 @@
 https://indieauth.net/
 """
 import logging
+import secrets
 import urllib.parse
 
 from flask import request
 from google.cloud import ndb
+from markupsafe import Markup
 import mf2util
-import pkce
 import requests
+from requests_oauth2client import PkceUtils
 from webutil import appengine_info, flask_util, util
 from webutil.util import json_dumps, json_loads
 
@@ -17,10 +19,12 @@ from . import models, views
 
 logger = logging.getLogger(__name__)
 
-INDIEAUTH_CLIENT_ID = ('http://localhost:8080/'
+INDIELOGIN_CLIENT_ID = ('http://localhost:8080/'
                        if appengine_info.LOCAL_SERVER
-                       else util.read('indieauth_client_id'))
-INDIEAUTH_URL = 'https://indieauth.com/auth'
+                       else util.read('indielogin_client_id'))
+INDIELOGIN_URL = 'https://indielogin.com/authorize'
+INDIELOGIN_TOKEN_URL = 'https://indielogin.com/token'
+INDIELOGIN_ISSUER = 'https://indielogin.com/'
 
 
 def discover_endpoint(rel, resp):
@@ -40,9 +44,37 @@ def discover_endpoint(rel, resp):
 
   # check the html content
   soup = util.parse_html(resp.text)
+  # only <link>, not <a>, since pages may include other people's links, eg in comments
+  # https://indieauth.spec.indieweb.org/#discovery-by-clients
   link = soup.find('link', {'rel': rel})
-  if link:
-    return link.get('href')
+  if link and link.get('href'):
+    return urllib.parse.urljoin(resp.url, link['href'])
+
+
+def discover_auth_endpoints(me):
+  """Fetches a user's URL and discovers their IndieAuth endpoints.
+
+  Args:
+    me (str): URL of the user
+
+  Return:
+    (str, str) tuple: authorization endpoint, token endpoint. The token endpoint
+    may be None, which means to redeem codes at the authorization endpoint.
+  """
+  try:
+    resp = util.requests_get(me)
+  except (ValueError, requests.URLRequired, requests.TooManyRedirects) as e:
+    flask_util.error(str(e))
+
+  if not resp.ok:
+    logger.warning(f'could not fetch user url {me}, got response {resp.status_code}')
+    return INDIELOGIN_URL, INDIELOGIN_TOKEN_URL
+
+  auth_endpoint = discover_endpoint('authorization_endpoint', resp)
+  if not auth_endpoint:
+    return INDIELOGIN_URL, INDIELOGIN_TOKEN_URL
+
+  return auth_endpoint, discover_endpoint('token_endpoint', resp)
 
 
 def build_user_json(me):
@@ -83,6 +115,8 @@ class IndieAuth(models.BaseAuth):
   user_json = ndb.TextProperty(required=True)  # generally this has only 'me'
   access_token_str = ndb.StringProperty()
   refresh_token_str = ndb.StringProperty()
+  scope = ndb.TextProperty()
+  'Space-separated scopes granted to the access token. None if unknown.'
 
   def site_name(self):
     return 'IndieAuth'
@@ -101,78 +135,63 @@ class IndieAuth(models.BaseAuth):
     """Return the access token, N/A for IndieAuth"""
     return self.access_token_str
 
+  @property
+  def refresh_token(self):
+    """Returns the refresh token, if any."""
+    return self.refresh_token_str
+
 
 class Start(views.Start):
   """Starts the IndieAuth flow. Requires the ``me`` parameter with the
   user URL that we want to authenticate.
+
+  ``state`` is the :class:`models.PkceCode` datastore key id.
   """
   NAME = 'indieauth'
   LABEL = 'IndieAuth'
+  DEFAULT_SCOPE = 'profile'
+  SCOPE_SEPARATOR = ' '
 
   def redirect_url(self, state=None, me=None):
-    assert INDIEAUTH_CLIENT_ID, (
-      "Please fill in the indieauth_client_id in your app's root directory.")
+    assert INDIELOGIN_CLIENT_ID, (
+      "Please fill in the indielogin_client_id in your app's root directory.")
 
     # TODO: unify with mastodon?
     if not me:
       me = request.values['me'].strip()
     parsed = urllib.parse.urlparse(me)
     if not parsed.scheme:
-      me = 'http://' + me
+      me = 'https://' + me
 
-    # fetch user URL
+    auth_endpoint, token_endpoint = discover_auth_endpoints(me)
     redirect_uri = self.to_url()
-    try:
-      resp = util.requests_get(me)
-    except (ValueError, requests.URLRequired, requests.TooManyRedirects) as e:
-      flask_util.error(str(e))
 
-    # discover endpoints
-    if resp.ok:
-      token_endpoint = discover_endpoint('token_endpoint', resp)
-      auth_endpoint = (discover_endpoint('authorization_endpoint', resp) or
-                       INDIEAUTH_URL)
-    else:
-      logger.warning(f'could not fetch user url {me}, got response {resp.status_code}')
-      auth_endpoint = INDIEAUTH_URL
-      token_endpoint = None
+    # store everything that Callback trusts here, not in the state query param
+    code_verifier, code_challenge = PkceUtils.generate_code_verifier_and_challenge()
+    key = models.PkceCode(id=secrets.token_urlsafe(32), verifier=code_verifier,
+                          challenge=code_challenge, auth_endpoint=auth_endpoint,
+                          token_endpoint=token_endpoint, me=me, state=state,
+                          scope=self.scope).put()
+    self.save_state(key.id())
 
     # construct redirect URL
-    if token_endpoint:
-      code_verifier, code_challenge = pkce.generate_pkce_pair()
-      return auth_endpoint + '?' + urllib.parse.urlencode({
-        'me': me,
-        'client_id': INDIEAUTH_CLIENT_ID,
-        'redirect_uri': redirect_uri,
-        'scope': 'profile',
-        'code_challenge': code_challenge,
-        'code_challenge_method': 'S256',
-        'response_type': 'code',
-        'state': util.encode_oauth_state({
-          'code_verifier': code_verifier,
-          'token_endpoint': token_endpoint,
-          'me': me,
-          'state': state,
-          }),
-        })
-    else:
-      return auth_endpoint + '?' + urllib.parse.urlencode({
-        'me': me,
-        'client_id': INDIEAUTH_CLIENT_ID,
-        'redirect_uri': redirect_uri,
-        'state': util.encode_oauth_state({
-          'endpoint': auth_endpoint,
-          'me': me,
-          'state': state,
-        }),
-      })
+    return auth_endpoint + '?' + urllib.parse.urlencode({
+      'me': me,
+      'client_id': INDIELOGIN_CLIENT_ID,
+      'redirect_uri': redirect_uri,
+      'scope': self.scope,
+      'code_challenge': code_challenge,
+      'code_challenge_method': 'S256',
+      'response_type': 'code',
+      'state': key.id(),
+    })
 
   @classmethod
   def button_html(cls, *args, **kwargs):
     return super(cls, cls).button_html(
       *args,
       input_style='background-color: #EBEBEB; padding: 5px',
-      form_extra='<input type="url" name="me" class="form-control" placeholder="Your web site" required style="width: 150px; height: 50px; display:inline;" />',
+      form_extra=Markup('<input type="url" name="me" class="form-control" placeholder="Your web site" required style="width: 150px; height: 50px; display:inline;" />'),
       **kwargs)
 
 
@@ -181,46 +200,76 @@ class Callback(views.Callback):
   Code grant to verify the code.
   """
   def dispatch_request(self):
-    code = request.values['code']
-    state = util.decode_oauth_state(request.values['state'])
+    code = flask_util.get_required_param('code')
+    state = flask_util.get_required_param('state')
 
-    token_endpoint = state.get('token_endpoint')
-    me = state.get('me')
-    if token_endpoint:
-      # TODO: validate that the `iss` matches the value that is retrieved from the IndieAuth Server Metadata https://indieauth.spec.indieweb.org/#indieauth-server-metadata
-      code_verifier = state.get('code_verifier') or ''
-      state = state.get('state') or ''
-      validate_resp = util.requests_post(token_endpoint, data={
-        'grant_type': 'authorization_code',
-        'client_id': INDIEAUTH_CLIENT_ID,
-        'code': code,
-        'redirect_uri': request.base_url,
-        'code_verifier': code_verifier,
-      })
-    else:
-      endpoint = state.get('endpoint')
-      me = state.get('me')
-      if not endpoint or not me:
-        flask_util.error("invalid state parameter")
+    stored = models.PkceCode.get_by_id(state)
+    if not stored or not stored.me:
+      flask_util.error('invalid state parameter')
+    self.pop_state(state)
+    stored.key.delete()
 
-      state = state.get('state') or ''
-      validate_resp = util.requests_post(endpoint, data={
-        'me': me,
-        'client_id': INDIEAUTH_CLIENT_ID,
-        'code': code,
-        'redirect_uri': request.base_url,
+    # TODO: fetch server metadata, check that iss matches
+    # https://indieauth.spec.indieweb.org/#indieauth-server-metadata
+    if (stored.auth_endpoint == INDIELOGIN_URL
+        and request.values.get('iss') != INDIELOGIN_ISSUER):
+      flask_util.error(f"iss doesn't match {INDIELOGIN_ISSUER}")
+
+    state = stored.state or ''
+    data = {
+      'grant_type': 'authorization_code',
+      'client_id': INDIELOGIN_CLIENT_ID,
+      'code': code,
+      'redirect_uri': request.base_url,
+      'code_verifier': stored.verifier,
+    }
+    if not stored.token_endpoint:
+      # older authorization endpoints may expect these
+      data.update({
+        'me': stored.me,
         'state': state,
       })
+
+    validate_resp = util.requests_post(stored.token_endpoint or stored.auth_endpoint,
+                                       data=data,
+                                       headers={'Accept': 'application/json'})
 
     if (validate_resp.ok
         and (data := util.sniff_json_or_form_encoded(validate_resp.text))):
       if data.get('me'):
         verified = data.get('me')
+
+        # check endpoints, since a site could declare another site's authorization
+        # endpoint with its own token endpoint
+        if verified != stored.me:
+          endpoints = (stored.auth_endpoint, stored.token_endpoint)
+          if discover_auth_endpoints(verified) != endpoints:
+            flask_util.error(f"{verified} doesn't use the same IndieAuth endpoints as {stored.me}")
+
+        access_token = data.get('access_token')
+        refresh_token = data.get('refresh_token')
+        scope = None
+        if access_token:
+          # servers may omit scope if it's the same as what we requested
+          # https://datatracker.ietf.org/doc/html/rfc6749#section-5.1
+          scope = data.get('scope', stored.scope)
+
+        # don't let a login with narrower scopes, eg just profile, clobber an
+        # existing token with broader scopes
+        existing = IndieAuth.get_by_id(verified)
+        if (existing and existing.access_token_str and existing.scope
+            and set(existing.scope.split()) > set((scope or '').split())):
+          logger.info(f'Keeping existing token with broader scope {existing.scope} , not {scope}')
+          access_token = existing.access_token_str
+          refresh_token = existing.refresh_token_str
+          scope = existing.scope
+
         user_json = build_user_json(verified)
         indie_auth = IndieAuth(id=verified,
                                user_json=json_dumps(user_json),
-                               access_token_str=data.get('access_token'),
-                               refresh_token_str=data.get('refresh_token'),
+                               access_token_str=access_token,
+                               refresh_token_str=refresh_token,
+                               scope=scope,
                                )
         indie_auth.put()
         return self.finish(indie_auth, state=state)

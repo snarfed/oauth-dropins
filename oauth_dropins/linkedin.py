@@ -159,7 +159,7 @@ class Callback(views.Callback):
     resp.raise_for_status()
     resp = json_loads(resp.text)
 
-    logger.debug(f'Access token response: {resp}')
+    logger.debug(f'Access token response: {util.redact(resp)}')
     if resp.get('serviceErrorCode'):
       flask_util.error(resp)
 

@@ -16,14 +16,14 @@ Documentation = 'https://oauth-dropins.readthedocs.io/'
 
 [project]
 name = 'oauth-dropins'
-version = '7.0'
+version = '10.0'
 description = 'Drop-in OAuth Flask views for many popular sites.'
 readme = 'README.md'
 authors = [
     { name='Ryan Barrett', email='oauth-dropins@ryanb.org' },
 ]
 license = 'CC0-1.0'
-requires-python = '>=3.9'
+requires-python = '>=3.11'
 keywords = ['oauth', 'appengine']
 classifiers = [
     'Development Status :: 5 - Production/Stable',
@@ -32,32 +32,57 @@ classifiers = [
     'Topic :: Software Development :: Libraries :: Python Modules',
     'Environment :: Web Environment',
     'Programming Language :: Python :: 3',
-    'Programming Language :: Python :: 3.9',
+    'Programming Language :: Python :: 3.11',
 ]
 
 dependencies = [
-    'arroba>=0.4',
     'flask>=2.0.1',
     'google-cloud-ndb>=1.10.1',
-    'lexrpc>=1.1',
-    'mf2util>=0.5.0',
-    'oauthlib>=3.1',
-    'pkce>=1.0.3',
-    'praw>=7.3.0',
-    'python-tumblpy>=1.1',
-    'pywebutil[google-cloud,html]>=1.0',
+    'MarkupSafe>=2.1',
+    'pywebutil>=4.0',
     'requests>=2.22',
     'requests-oauth2client>=1.8.0',
-    'requests-oauthlib>=1.0',
-    'tweepy>=4.5',
 ]
 
 [project.optional-dependencies]
+bluesky = [
+    'arroba>=3.2',
+    'jwskate>=0.12.2',
+    'lexrpc>=3.1',
+]
+flickr = [
+    'oauthlib>=3.1',
+    'requests-oauthlib>=1.0',
+]
+google-signin = [
+    'requests-oauthlib>=1.0',
+]
+indieauth = [
+    'mf2util>=0.5.0',
+    'pywebutil[html]>=4.0',
+]
+reddit = [
+    'praw>=7.3.0',
+]
+tumblr = [
+    'python-tumblpy>=1.1',
+]
+twitter = [
+    'oauthlib>=3.1',
+    'requests-oauthlib>=1.0',
+    'tweepy>=4.5',
+]
 app = [
     'flask-gae-static>=1.0',
     'gunicorn>=20.1.0',
+    'lxml>=6.0',
+    'oauth-dropins[bluesky,flickr,google-signin,indieauth,reddit,tumblr,twitter]',
+    'pywebutil[google-cloud]>=4.0',
     'ujson>=5.7.0',
     'werkzeug>=2.0',
+]
+tests = [
+    'lxml>=6.0',
 ]
 docs = [
     'sphinx>=7.0.0',
@@ -84,6 +109,7 @@ extend_exclude = ['build', 'dist', 'docs']
 # these deps aren't used in the codebase but we want to keep them in the local venv
 DEP002 = [
     'gunicorn',
+    'lxml',
     'sphinx',
     'sphinx-rtd-theme',
     'ujson',

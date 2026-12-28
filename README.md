@@ -15,11 +15,12 @@ Drop-in Python [OAuth](http://oauth.net/) for popular sites!
 About
 ---
 
-This is a collection of drop-in Python [Flask](https://flask.palletsprojects.com/) views for the initial [OAuth](http://oauth.net/) client flows for many popular sites, including Bluesky, Disqus, Dropbox, Facebook, Flickr, GitHub, Google, IndieAuth, Instagram, LinkedIn, Mastodon, Tumblr, Twitter, and WordPress.com.
+This is a collection of drop-in Python [Flask](https://flask.palletsprojects.com/) views for the initial [OAuth](http://oauth.net/) client flows for many popular sites, including Bluesky, Disqus, Dropbox, Facebook, Flickr, GitHub, Google, IndieAuth, Instagram, LinkedIn, Mastodon, Patreon, Tumblr, Twitter, and WordPress.com.
 
 oauth-dropins stores user credentials in [Google Cloud Datastore](https://cloud.google.com/datastore/). It's primarily designed for [Google App Engine](https://appengine.google.com/), but it can be used in any Python web application, regardless of host or framework.
 
 * [Available on PyPi.](https://pypi.python.org/pypi/oauth-dropins/) Install with `pip install oauth-dropins`.
+  * Some sites need extra dependencies. Install them with eg `pip install oauth-dropins[bluesky,flickr]`. Extras: `bluesky`, `flickr`, `google-signin`, `indieauth`, `reddit`, `tumblr`, `twitter` (includes `twitter_v2`).
 * [Getting started docs.](#quick-start)
 * [Reference docs.](https://oauth-dropins.readthedocs.io/en/latest/source/oauth_dropins.html)
 * Demo app at [oauth-dropins.appspot.com](http://oauth-dropins.appspot.com/).
@@ -120,7 +121,79 @@ The following methods are optional. Auth entity classes usually implement at lea
 Changelog
 ---
 
-### 8.0 - unreleased
+### 10.0 - unreleased
+
+_Breaking changes:_
+
+* Drop support for Python 3.9 and 3.10. Python 3.11 is now the minimum.
+* `patreon`:
+  * `Membership` is now a `StrEnum`, so `str()` returns its value, eg `paid`, instead of eg `Membership.PAID`.
+
+_Non-breaking changes:_
+
+
+### 9.0 - 2026-12-26
+
+_Breaking changes:_
+
+* `Start.button_html`: return `markupsafe.Markup` instead of `str`, and HTML-escape all arguments. `form_extra` must now be `Markup`.
+* Move some site-specific dependencies into new extras: `bluesky`, `flickr`, `google-signin`, `indieauth`, `reddit`, `tumblr`, `twitter`. Notably, `oauthlib`, `requests-oauthlib`, `beautifulsoup4`, and `mf2py` are no longer core dependencies.
+* Drop `pkce` dependency.
+* `bluesky`:
+  * Change default [scope](https://atproto.com/specs/permission) from `atproto transition:generic` to `atproto`.
+* `indieauth`:
+  * Switch default provider from indieauth.com to [indielogin.com](https://indielogin.com/api), which [requires client registration](https://indielogin.com/developers#register).
+  * Rename the `indieauth_client_id` file to `indielogin_client_id`, and the `INDIEAUTH_CLIENT_ID` and `INDIEAUTH_URL` constants to `INDIELOGIN_CLIENT_ID` and `INDIELOGIN_URL`.
+  * `Start`: when the user's web site URL doesn't have a scheme, default to `https`, not `http`.
+* `threads`:
+  * `ThreadsAuth.session` now returns a plain `requests.Session` with a bearer token instead of a `requests_oauthlib.OAuth2Session`.
+
+_Non-breaking changes:_
+
+* Add [Patreon](https://docs.patreon.com/#oauth)!
+* `Callback` classes: return HTTP 400 instead of crashing on a empty/missing params like `state`, `oauth_token`, etc.
+* `bluesky`, `indieauth`, `mastodon`, `pixelfed`: security fix: require logins to finish in the same browser session that started them.
+* `indieauth`:
+  * Store flow data in the datastore in `models.PkceCode`, not in the `state` query parameter.
+  * Always use PKCE, including with authorization endpoints that don't have a token endpoint.
+  * Add `IndieAuth.refresh_token` property, so that `Callback.finish` includes it in the redirect.
+  * Add `IndieAuth.scope` property, the access token's granted scopes.
+  * `Callback`:
+    * When the returned `me` differs from the requested one, check that it uses the same endpoints.
+    * Check `iss` from indielogin.com.
+    * If the user already has a stored access token with broader scopes than the new one, keep it.
+  * `discover_endpoint`: only look for HTML `<link>` elements, not `<a>`, [as the spec requires](https://indieauth.spec.indieweb.org/#discovery-by-clients).
+* `mastodon`:
+  * `Callback`: reject users whose `uri` isn't on the instance's host.
+  * Use a different redirect URI for each instance, with an `instance` query parameter, to prevent [mix-up attacks](https://datatracker.ietf.org/doc/html/rfc9700#section-4.4). Existing apps need to be re-registered, so set `Start.EXPIRE_APPS_BEFORE` to after you deploy this.
+  * `Start`: register a new app for every Sharkey login, since Sharkey's client ids only work for one login ([snarfed/bridgy-fed#1955](https://github.com/snarfed/bridgy-fed/issues/1955)).
+* `disqus`:
+  * `Callback`: fix crash when the user declines.
+* `instagram`:
+  * `Callback`: return HTTP 502 on error responses from the access token request, as intended.
+* `bluesky`:
+  * `PasswordCallback`: require the session and profile DIDs to match the DID resolved from the handle.
+  * Support [confidential clients](https://atproto.com/specs/oauth#confidential-client-authentication), which get [longer-lived sessions](https://atproto.com/specs/oauth#tokens-and-session-lifetime). Put an ES256 private JWK in a `bluesky_oauth_private_jwk` file, and `CLIENT_METADATA_TEMPLATE` will declare a confidential client with its public key.
+  * `BlueskyAuth.access_token`: return the OAuth access token for OAuth logins, not just app password logins.
+  * Add `BlueskyAuth.scope`, the OAuth token's granted scopes.
+  * `OAuthCallback`: if the user already has a stored OAuth token with broader scopes than the new one, keep it.
+  * `oauth_client_for_pds`: for localhost clients, use the client metadata's `scope`, not always `CLIENT_METADATA_TEMPLATE`'s.
+* `twitter`:
+  * `Start`: return HTTP 502 instead of crashing when the request token request fails.
+* `twitter_v2`:
+  * `Start`: switch PKCE from `plain` to `S256`.
+  * `TwitterOAuth2.session`: store refreshed tokens. Fix `UnboundLocalError` crash when the token has no refresh token.
+
+
+### 8.1 - 2026-10-18
+
+* `reddit`:
+  * `RedditAuth`: implement `access_token`, returns `refresh_token`.
+* `mastodon`:
+  * `Start.redirect_url`: when an instance has multiple matching apps, use the newest one. Fixes repeatedly re-registering apps after `EXPIRE_APPS_BEFORE`.
+
+
+### 8.0 - 2026-07-01
 
 _Breaking changes:_
 
@@ -406,12 +479,21 @@ First, fork and clone this repo. Then, install the [Google Cloud SDK](https://cl
 
 ```shell
 gcloud config set project oauth-dropins
-python3 -m venv ~/.venv/oauth-dropins
-source ~/.venv/oauth-dropins/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
 You can also use `uv` instead of `pip`, but if you do, pass it `--no-sources`.
+
+Now, run the tests to check that everything is set up ok:
+
+```shell
+gcloud emulators firestore start --host-port=:8089 --database-mode=datastore-mode < /dev/null >& /dev/null &
+python -m unittest discover
+```
+
+The tests are in [`oauth_dropins/tests/`](https://github.com/snarfed/oauth-dropins/tree/main/oauth_dropins/tests). They need the Firestore emulator running on port 8089, since they use the real datastore, and they mock out HTTP requests to external sites.
 
 Run the demo app locally with [`flask run`](https://flask.palletsprojects.com/en/2.0.x/cli/#run-the-development-server):
 
@@ -438,43 +520,31 @@ Here's how to package, test, and ship a new release. (Note that this is [largely
     ```
 1. Run the unit tests.
     ```sh
-    source local/bin/activate.csh
+    source .venv/bin/activate.csh
     gcloud emulators firestore start --host-port=:8089 --database-mode=datastore-mode < /dev/null >& /dev/null &
     sleep 2s
     python -m unittest discover
     kill %1
     ```
 1. Bump the version number in `pyproject.toml` and `docs/conf.py`. `git grep` the old version number to make sure it only appears in the changelog. Change the current changelog entry in `README.md` for this new version from _unreleased_ to the current date.
-1. Build the docs. If you added any new modules, add them to the appropriate file(s) in `docs/source/`. Then run `./docs/build.sh`.
-1. `git commit -am 'release vX.Y'`
+1. Build the docs. If you added any new modules, add them to the appropriate file(s) in `docs/source/`. Then run `./docs/build.sh`. Check that the generated HTML looks fine by opening `docs/_build/html/index.html` and looking around.
+1. ```sh
+   setenv ver X.Y
+   git commit -am "release v$ver"
+   ```
 1. Upload to [test.pypi.org](https://test.pypi.org/) for testing.
     ```sh
     uv build
-    setenv ver X.Y
-    twine upload -r pypitest dist/oauth_dropins-$ver.tar.gz
+    twine upload -r pypitest dist/oauth_dropins-$ver.tar.gz dist/oauth_dropins-$ver-py3-none-any.whl
     ```
 1. Install from test.pypi.org.
     ```sh
     cd /tmp
-    python -m venv local
-    source local/bin/activate.csh
-    pip install --upgrade pip
+    python -m venv .venv
+    source .venv/bin/activate.csh
     # mf2py 1.1.2 on test.pypi.org is broken :(
     pip install mf2py
-    pip install -i https://test.pypi.org/simple --extra-index-url https://pypi.org/simple oauth-dropins
-    ```
-1. Smoke test that the code trivially loads and runs.
-    ```sh
-    python
-    # run test code below
-    ```
-    Test code to paste into the interpreter:
-    ```py
-    from oauth_dropins.webutil import util
-    util.__file__
-    util.UrlCanonicalizer()('http://asdf.com')
-    # should print 'https://asdf.com/'
-    exit()
+    'pip' install -i https://test.pypi.org/simple --extra-index-url https://pypi.org/simple oauth-dropins
     ```
 1. Tag the release in git. In the tag message editor, delete the generated comments at bottom, leave the first line blank (to omit the release "title" in github), put `### Notable changes` on the second line, then copy and paste this version's changelog contents below it.
     ```sh
@@ -485,7 +555,7 @@ Here's how to package, test, and ship a new release. (Note that this is [largely
 1. [Click here to draft a new release on GitHub.](https://github.com/snarfed/oauth-dropins/releases/new) Enter `vX.Y` in the _Tag version_ box. Leave _Release title_ empty. Copy `### Notable changes` and the changelog contents into the description text box.
 1. Upload to [pypi.org](https://pypi.org/)!
     ```sh
-    twine upload dist/oauth_dropins-$ver.tar.gz
+    twine upload dist/oauth_dropins-$ver.tar.gz dist/oauth_dropins-$ver-py3-none-any.whl
     ```
 
 

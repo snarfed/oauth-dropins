@@ -147,13 +147,12 @@ class Callback(views.Callback):
     }
     resp = util.requests_post(GET_ACCESS_TOKEN_URL, data=data)
     resp.raise_for_status()
-    logger.debug(f'Access token response: {resp.text}')
-
     try:
       resp = resp.json()
     except:
       logger.warning(f'Could not decode JSON: {resp.text}', exc_info=True)
       raise
+    logger.debug(f'Access token response: {util.redact(resp)}')
 
     error = resp.get('error')
     if error:

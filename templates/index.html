@@ -14,6 +14,7 @@
   <meta property="og:description" content="A collection of drop-in OAuth client flows for Python on App Engine." />
   <meta property="og:url" content="{{ util.clean_url(request.url) }}" />
   <meta property="og:image" content="https://oauth-dropins.appspot.com/static/oauth_shiny.png" />
+  <link rel="me" href="https://github.com/snarfed" />
 </head>
 <body>
 
@@ -62,36 +63,37 @@ Click on a site to try it!</p>
 
 <br />
 <div class="row">
-{{ bluesky_html|safe }}
-{{ disqus_html|safe }}
-{{ dropbox_html|safe }}
+{{ bluesky_html }}
+{{ disqus_html }}
+{{ dropbox_html }}
 <div class="col-md-3 col-sm-4 col-xs-6">
-  <a href="#" onclick="alert('Facebook is available in the library, but not here in the demo app. Sorry for the inconvenience!')">
+  <span title="Facebook is available in the library, but not here in the demo app. Sorry for the inconvenience!">
     <img class="shadow" src="/static/facebook_2x.png" height="50">
-  </a>
+  </span>
 </div>
-{{ flickr_html|safe }}
-{{ github_html|safe }}
-{{ google_signin_html|safe }}
-{{ indieauth_html|safe }}
+{{ flickr_html }}
+{{ github_html }}
+{{ google_signin_html }}
+{{ indieauth_html }}
 <div class="col-md-3 col-sm-4 col-xs-6">
-  <a href="#" onclick="alert('Instagram is available in the library, but not here in the demo app. Sorry for the inconvenience!')">
+  <span title="Instagram is available in the library, but not here in the demo app. Sorry for the inconvenience!">
     <img class="shadow" src="/static/instagram_2x.png" height="50"
          style="background-color: #EEEEEE; padding: 5px; padding-top: 8px; padding-bottom: 2px">
-  </a>
+  </span>
 </div>
 <div class="col-md-3 col-sm-4 col-xs-6">
-  <a href="#" onclick="alert('LinkedIn is available in the library, but not here in the demo app. Sorry for the inconvenience!')">
+  <span title="LinkedIn is available in the library, but not here in the demo app. Sorry for the inconvenience!">
     <img class="shadow" src="/static/linkedin_2x.png" height="50">
-  </a>
+  </span>
 </div>
-{{ mastodon_html|safe }}
-{{ pixelfed_html|safe }}
-{{ reddit_html|safe }}
-{{ threads_html|safe }}
-{{ tumblr_html|safe }}
-{{ twitter_html|safe }}
-{{ wordpress_rest_html|safe }}
+{{ mastodon_html }}
+{{ patreon_html }}
+{{ pixelfed_html }}
+{{ reddit_html }}
+{{ threads_html }}
+{{ tumblr_html }}
+{{ twitter_html }}
+{{ wordpress_rest_html }}
 </div>
 
 </div>

@@ -11,6 +11,7 @@ import time
 from flask import request
 from google.cloud import ndb
 from requests.auth import HTTPBasicAuth
+from requests_oauth2client import PkceUtils
 from requests_oauthlib import OAuth2Session
 from urllib.parse import quote_plus, unquote, urlencode, urljoin, urlparse, urlunparse
 from webutil import flask_util, util
@@ -80,10 +81,11 @@ class TwitterOAuth2(models.BaseAuth):
     """Returns a :class:`requests_oauthlib.OAuth2Session`."""
     token = json_loads(self.token_json)
 
+    kwargs = {}
     if token.get('refresh_token') and token.get('expires_at'):
       def update_token(token):
-        logging.info(f'Storing new access token {token}')
-        self.token = token
+        logging.info(f'Storing new access token {util.redact(token)}')
+        self.token_json = json_dumps(token)
         self.put()
 
       kwargs = {
@@ -116,17 +118,17 @@ class Start(views.Start):
       logging.debug(f'No state provided; generated default random state {state}')
 
     # generate and store PKCE code
-    verifier = secrets.token_urlsafe(64)
-    key = models.PkceCode(id=state, challenge=verifier, verifier=verifier).put()
-    logging.info(f'Storing PKCE code verifier {verifier}: {key}')
+    verifier, challenge = PkceUtils.generate_code_verifier_and_challenge()
+    key = models.PkceCode(id=state, challenge=challenge, verifier=verifier).put()
+    logging.info(f'Stored PKCE code {key}')
 
     # redirect to Twitter auth URL
     session = OAuth2Session(TWITTER_CLIENT_ID, scope=self.scope,
                             redirect_uri=self.to_url())
     auth_url, state = session.authorization_url(
       AUTH_CODE_URL, state=state,
-      code_challenge=verifier,
-      code_challenge_method='plain')
+      code_challenge=challenge,
+      code_challenge_method='S256')
     logger.info(f'Redirecting to {auth_url}')
     return auth_url
 
@@ -146,18 +148,21 @@ class Callback(views.Callback):
       else:
         flask_util.error(msg)
 
+    if not state:
+      flask_util.error('Missing required query parameter state')
+
     # look up PKCE code verifier
     code = models.PkceCode.get_by_id(state)
     if not code:
       flask_util.error(f'state not found: {state}')
-    logging.info(f'Loaded PKCE code {code}')
+    logging.info(f'Loaded PKCE code {code.key}')
 
     session = OAuth2Session(TWITTER_CLIENT_ID, redirect_uri=request.base_url)
     session.fetch_token(ACCESS_TOKEN_URL, code=request.values['code'],
                         client_secret=TWITTER_CLIENT_SECRET,
                         authorization_response=request.url,
                         code_verifier=code.verifier)
-    logging.info(f'Got access token {session.token}')
+    logging.info(f'Got access token {util.redact(session.token)}')
 
     # Fetch user info
     resp = util.requests_get(API_ACCOUNT_URL, session=session)
