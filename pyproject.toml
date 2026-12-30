@@ -92,11 +92,11 @@ docs = [
 [tool.uv.sources]
 arroba =            { editable = true, path = "../arroba" }
 carbox =            { editable = true, path = "../carbox" }
+flask-gae-static =  { editable = true, path = "../flask-gae-static" }
 lexrpc =            { editable = true, path = "../lexrpc" }
 pywebutil =         { editable = true, path = "../webutil" }
 
 # we currently use these from PyPI
-# flask-gae-static =  { editable = true, path = "../flask-gae-static" }
 # mf2util =           { editable = true, path = "../mf2util" }
 
 [tool.uv.pip]
