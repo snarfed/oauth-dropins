@@ -39,9 +39,11 @@ class MastodonTest(testutil.TestCase):
                              'client_secret': 'cli_seekret',
                            }))
     self.app.put()
+    self.old_app = MastodonApp(instance='https://mastodon.social/', data='{}',
+                               app_name='old').put()
 
-  def callback(self, status, instance='mastodon.social'):
-    login = MastodonLogin(app=self.app.key, state='foo').put()
+  def callback(self, status, instance='mastodon.social', scope=None):
+    login = MastodonLogin(app=self.app.key, state='foo', scope=scope).put()
     with self.client.session_transaction() as session:
       session[STATES_SESSION_KEY] = [str(login.id())]
 
@@ -64,6 +66,58 @@ class MastodonTest(testutil.TestCase):
     auth = MastodonAuth.get_by_id('@alice@mastodon.social')
     self.assertEqual('https://mastodon.social/users/alice', auth.actor_id())
     self.assertEqual('towkin', auth.access_token_str)
+
+  @patch.object(util.session, 'post', return_value=requests_response({
+    'access_token': 'towkin',
+    'scope': 'read:accounts',
+  }))
+  @patch.object(util.session, 'get', return_value=requests_response(USER))
+  def test_callback_stores_granted_scope(self, *_):
+    self.callback(302, scope='read:accounts write:statuses')
+    self.assertEqual('read:accounts',
+                     MastodonAuth.get_by_id('@alice@mastodon.social').scope)
+
+  @patch.object(util.session, 'post', return_value=requests_response({
+    'access_token': 'towkin',
+  }))
+  @patch.object(util.session, 'get', return_value=requests_response(USER))
+  def test_callback_scope_omitted_defaults_to_requested(self, *_):
+    self.callback(302, scope='read write')
+    self.assertEqual('read write',
+                     MastodonAuth.get_by_id('@alice@mastodon.social').scope)
+
+  def check_second_login(self, old_scope, expected_token, expected_app,
+                         expected_scope):
+    MastodonAuth(id='@alice@mastodon.social', app=self.old_app, user_json='{}',
+                 access_token_str='old', scope=old_scope).put()
+    self.callback(302)
+
+    auth = MastodonAuth.get_by_id('@alice@mastodon.social')
+    self.assertEqual(expected_token, auth.access_token_str)
+    self.assertEqual(expected_app, auth.app)
+    self.assertEqual(expected_scope, auth.scope)
+    self.assertEqual(USER, json_loads(auth.user_json))
+
+  @patch.object(util.session, 'post', return_value=requests_response({
+    'access_token': 'new',
+    'scope': 'read:accounts',
+  }))
+  @patch.object(util.session, 'get', return_value=requests_response(USER))
+  def test_callback_narrower_scope_keeps_existing_token(self, *_):
+    self.check_second_login('write:statuses read:accounts', 'old', self.old_app,
+                            'write:statuses read:accounts')
+
+  @patch.object(util.session, 'post', return_value=requests_response({
+    'access_token': 'new',
+    'scope': 'read:accounts write:statuses',
+  }))
+  @patch.object(util.session, 'get', return_value=requests_response(USER))
+  def test_callback_replaces_existing_token(self, *_):
+    for old_scope in (None, 'read:accounts', 'write:statuses read:accounts',
+                      'read:accounts write:media'):
+      with self.subTest(old_scope=old_scope):
+        self.check_second_login(old_scope, 'new', self.app.key,
+                                'read:accounts write:statuses')
 
   @patch.object(util.session, 'post', return_value=requests_response({
     'access_token': 'towkin',
@@ -94,6 +148,8 @@ class MastodonTest(testutil.TestCase):
 
     register = parse_qs(mock_post.call_args_list[0].kwargs['data'])
     self.assertEqual([REDIRECT_URI], register['redirect_uris'])
+
+    self.assertEqual('read:accounts', MastodonLogin.load(state).scope)
 
     with self.client.session_transaction() as session:
       self.assertEqual([state], session[STATES_SESSION_KEY])

@@ -131,6 +131,10 @@ _Breaking changes:_
 
 _Non-breaking changes:_
 
+* `mastodon`, `pixelfed`:
+  * Add `MastodonAuth.scope` property, the access token's granted scopes.
+  * `Callback`: if the user already has a stored access token with broader scopes than the new one, keep it.
+
 
 ### 9.0 - 2026-12-26
 

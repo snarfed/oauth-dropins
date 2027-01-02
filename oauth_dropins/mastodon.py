@@ -125,6 +125,7 @@ class MastodonLogin(ndb.Model):
   """
   app = ndb.KeyProperty(required=True)
   state = ndb.TextProperty(required=True)
+  scope = ndb.TextProperty()
 
   @classmethod
   def load(cls, id):
@@ -159,6 +160,8 @@ class MastodonAuth(BaseAuth):
   app = ndb.KeyProperty()
   access_token_str = ndb.StringProperty(required=True)
   user_json = ndb.TextProperty()
+  scope = ndb.TextProperty()
+  'Space-separated scopes granted to the access token. None if unknown.'
 
   def site_name(self):
     return 'Mastodon'
@@ -360,12 +363,13 @@ class Start(views.Start):
 
     logger.info(f'Starting OAuth for {self.LABEL} instance {instance}')
     app_data = json_loads(app.data)
-    login_id = MastodonLogin(app=app.key, state=state or '').put().id()
-    self.save_state(str(login_id))
+    login = MastodonLogin(app=app.key, state=state or '', scope=self.scope)
+    login.put()
+    self.save_state(str(login.key.id()))
     return urljoin(instance, AUTH_CODE_API % {
       'client_id': app_data['client_id'],
       'redirect_uri': quote_plus(add_instance_param(self.to_url(), instance)),
-      'state': str(login_id),
+      'state': str(login.key.id()),
       'scope': self.scope,
     })
 
@@ -496,8 +500,23 @@ class Callback(views.Callback):
       flask_util.error(f"{uri} isn't on {host}")
 
     address = f"@{user['username']}@{host}"
-    auth = self.AUTH_CLASS(id=address, app=app.key, access_token_str=access_token,
-                           user_json=json_dumps(user))
+    app_key = app.key
+    # servers may omit scope if it's the same as what we requested
+    # https://datatracker.ietf.org/doc/html/rfc6749#section-5.1
+    scope = resp_json.get('scope', login.scope)
+
+    # don't let a login with narrower scopes, eg just read:accounts, clobber an
+    # existing token with broader scopes
+    existing = self.AUTH_CLASS.get_by_id(address)
+    if (existing and existing.scope
+        and set(existing.scope.split()) > set((scope or '').split())):
+      logger.info(f'Keeping existing token with broader scope {existing.scope} , not {scope}')
+      access_token = existing.access_token_str
+      app_key = existing.app
+      scope = existing.scope
+
+    auth = self.AUTH_CLASS(id=address, app=app_key, access_token_str=access_token,
+                           user_json=json_dumps(user), scope=scope)
     auth.put()
 
     return self.finish(auth, state=login.state)
