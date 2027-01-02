@@ -1,4 +1,7 @@
 """Unit tests for bluesky.py."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+import time
 from unittest.mock import patch
 
 from flask import Flask
@@ -9,14 +12,16 @@ import requests
 from requests_oauth2client import (
   DPoPKey,
   DPoPToken,
-  OAuth2AccessTokenAuth,
+  InvalidGrant,
   OAuth2Client,
   PrivateKeyJwt,
   PublicApp,
   TokenSerializer,
 )
 from webutil import util
-from webutil.testutil import requests_response
+from webutil.appengine_config import ndb_client
+from webutil.models import Lease
+from webutil.testutil import NOW, requests_response
 
 from ..bluesky import (
   BlueskyAuth,
@@ -28,6 +33,7 @@ from ..bluesky import (
   make_session_callback,
   oauth_client_for_pds,
   PasswordCallback,
+  StoredTokenAuth,
 )
 from ..views import STATES_SESSION_KEY
 from . import testutil
@@ -55,6 +61,15 @@ CLIENT_METADATA = {
   'client_id': 'https://app.example/client-metadata.json',
   'redirect_uris': ['https://app.example/callback'],
   'token_endpoint_auth_method': 'none',
+}
+DPOP_KEY = DPoPKey.generate()
+REFRESHED_TOKEN = {
+  'access_token': 'new',
+  'refresh_token': 'new-refresh',
+  'token_type': 'DPoP',
+  'sub': 'did:plc:alice',
+  'scope': 'atproto',
+  'expires_in': 3600,
 }
 PRIVATE_JWK = Jwk.generate(alg='ES256', kid='k1')
 PROTECTED_RESOURCE = {
@@ -179,21 +194,142 @@ class BlueskyTest(testutil.TestCase):
 
     self.assertEqual({'accessJwt': 'nu_towkin'}, auth_entity.key.get().session)
 
-  def test_dpop_token(self):
-    dpop_token = DPoPToken(access_token='towkin', _dpop_key=DPoPKey.generate())
-    auth_entity = BlueskyAuth(id='did:plc:alice', pds_url='https://bsky.social',
-                              user_json='{}',
-                              dpop_token=TokenSerializer().dumps(dpop_token))
+  def stored_token_auth(self, auth_entity):
+    return StoredTokenAuth(OAuth2Client(
+      token_endpoint='https://auth.example/oauth/token', client_id='unused'), auth_entity)
+
+  def store_token(self, access_token, expires_in=-60):
+    """Stores and returns a new BlueskyAuth. Its token is expired by default."""
+    token = DPoPToken(access_token=access_token, refresh_token=f'{access_token}-refresh',
+                      expires_in=expires_in, _dpop_key=DPOP_KEY)
+    auth_entity = BlueskyAuth(id='did:plc:alice', pds_url='https://pds.alice/',
+                              user_json='{}', dpop_token=TokenSerializer().dumps(token))
     auth_entity.put()
+    return auth_entity
 
-    new_token = DPoPToken(access_token='nu_towkin', _dpop_key=DPoPKey.generate())
-    client = OAuth2Client(token_endpoint='https://un/used', client_id='unused',
-                          client_secret='unused')
-    make_session_callback(auth_entity)(
-      OAuth2AccessTokenAuth(client=client, token=new_token))
+  def assert_stored_token(self, access_token):
+    stored = BlueskyAuth.get_by_id('did:plc:alice', use_cache=False)
+    self.assertEqual(access_token, stored.access_token())
 
-    self.assertEqual(new_token,
-                     TokenSerializer().loads(auth_entity.key.get().dpop_token))
+  @patch.object(requests.Session, 'request')
+  def test_stored_token_auth_not_expired(self, mock_request):
+    auth = self.stored_token_auth(self.store_token('old', expires_in=3600))
+    req = auth(requests.Request('GET', 'https://pds.alice/').prepare())
+
+    self.assertEqual('DPoP old', req.headers['Authorization'])
+    mock_request.assert_not_called()
+
+  @patch.object(requests.Session, 'request',
+                return_value=requests_response(REFRESHED_TOKEN))
+  def test_stored_token_auth_refresh(self, mock_request):
+    auth_entity = self.store_token('old')
+    auth = self.stored_token_auth(auth_entity)
+    req = auth(requests.Request('GET', 'https://pds.alice/').prepare())
+
+    self.assertEqual('DPoP new', req.headers['Authorization'])
+    self.assertEqual('old-refresh',
+                     mock_request.call_args.kwargs['data']['refresh_token'])
+    self.assert_stored_token('new')
+    # so that callers don't overwrite the new token if they store this entity
+    self.assertEqual('new', auth_entity.access_token())
+    self.assertEqual(0, Lease.query().count())
+
+  @patch.object(requests.Session, 'request')
+  def test_stored_token_auth_already_refreshed(self, mock_request):
+    auth_entity = self.store_token('old')
+    auth = self.stored_token_auth(auth_entity)
+    self.store_token('new', expires_in=3600)
+
+    req = auth(requests.Request('GET', 'https://pds.alice/').prepare())
+
+    self.assertEqual('DPoP new', req.headers['Authorization'])
+    self.assertEqual('new', auth_entity.access_token())
+    mock_request.assert_not_called()
+
+  @patch.object(requests.Session, 'request',
+                return_value=requests_response(REFRESHED_TOKEN))
+  def test_stored_token_auth_already_refreshed_expired_again(self, mock_request):
+    auth = self.stored_token_auth(self.store_token('old'))
+    self.store_token('newer')
+
+    auth.renew_token()
+
+    self.assertEqual('newer-refresh',
+                     mock_request.call_args.kwargs['data']['refresh_token'])
+    self.assert_stored_token('new')
+
+  @patch.object(requests.Session, 'request')
+  def test_stored_token_auth_new_login_during_refresh(self, mock_request):
+    auth = self.stored_token_auth(self.store_token('old'))
+
+    def login(*_, **__):
+      self.store_token('login', expires_in=3600)
+      return requests_response(REFRESHED_TOKEN)
+    mock_request.side_effect = login
+
+    auth.renew_token()
+
+    self.assertEqual('new', auth.token.access_token)
+    self.assert_stored_token('login')
+
+  @patch.object(requests.Session, 'request',
+                return_value=requests_response(REFRESHED_TOKEN))
+  def test_stored_token_auth_switched_to_app_password(self, _):
+    auth = self.stored_token_auth(self.store_token('old'))
+    BlueskyAuth(id='did:plc:alice', user_json='{}', password='passwerd').put()
+
+    auth.renew_token()
+
+    stored = BlueskyAuth.get_by_id('did:plc:alice', use_cache=False)
+    self.assertIsNone(stored.dpop_token)
+    self.assertEqual('passwerd', stored.password)
+
+  @patch.object(requests.Session, 'request',
+                return_value=requests_response({'error': 'invalid_grant'}, status=400))
+  def test_stored_token_auth_refresh_fails(self, _):
+    auth = self.stored_token_auth(self.store_token('old'))
+
+    with self.assertRaises(InvalidGrant):
+      auth.renew_token()
+
+    self.assert_stored_token('old')
+    self.assertEqual(0, Lease.query().count())
+
+  @patch('oauth_dropins.bluesky.REFRESH_LEASE_TIMEOUT', timedelta(0))
+  @patch.object(requests.Session, 'request')
+  def test_stored_token_auth_lease_timeout(self, mock_request):
+    auth = self.stored_token_auth(self.store_token('old'))
+    Lease(id='bluesky-refresh-did:plc:alice', expires_at=NOW + timedelta(minutes=1)).put()
+
+    with self.assertRaises(requests.Timeout) as cm:
+      auth.renew_token()
+
+    self.assertTrue(util.is_temporary_failure(cm.exception))
+    mock_request.assert_not_called()
+
+  @patch('webutil.models.LEASE_RETRY_DELAY', timedelta(seconds=.01))
+  @patch.object(requests.Session, 'request')
+  def test_stored_token_auth_concurrent(self, mock_request):
+    self.store_token('old')
+
+    def refresh(*_, **__):
+      time.sleep(.01)
+      return requests_response(REFRESHED_TOKEN)
+    mock_request.side_effect = refresh
+
+    def renew(auth_entity):
+      with ndb_client.context():
+        auth = self.stored_token_auth(auth_entity)
+        auth.renew_token()
+        return auth.token.access_token
+
+    auths = [BlueskyAuth.get_by_id('did:plc:alice', use_cache=False)
+             for _ in range(5)]
+    with ThreadPoolExecutor(max_workers=5) as executor:
+      self.assertEqual(['new'] * 5, list(executor.map(renew, auths)))
+
+    mock_request.assert_called_once()
+    self.assert_stored_token('new')
 
   @patch.object(requests.Session, 'get', side_effect=[
     requests_response(PROTECTED_RESOURCE),

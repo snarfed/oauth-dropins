@@ -22,6 +22,7 @@ https://atproto.com/specs/oauth
 https://guillp.github.io/requests_oauth2client/
 https://github.com/guillp/requests_oauth2client?tab=readme-ov-file#using-dpop
 """
+from datetime import timedelta
 import logging
 import os
 import re
@@ -43,7 +44,7 @@ from requests_oauth2client import (
   TokenSerializer,
 )
 from webutil import flask_util, util
-from webutil.models import JsonProperty
+from webutil.models import JsonProperty, Lease
 from webutil.util import json_dumps, json_loads
 
 from . import views, models
@@ -88,6 +89,11 @@ if private_jwk := util.read('bluesky_oauth_private_jwk'):
   logger.info(f'Using confidential OAuth client with key {PRIVATE_JWK.kid}')
 else:
   logger.info('No bluesky_oauth_private_jwk file, using public OAuth client')
+
+# Refreshing makes up to two token requests, the second if we need a new DPoP nonce.
+# requests_oauth2client's timeout for each one is 10s.
+REFRESH_LEASE_EXPIRATION = timedelta(seconds=60)
+REFRESH_LEASE_TIMEOUT = timedelta(seconds=30)
 
 _APP_CLIENT_METADATA = {
   **CLIENT_METADATA_TEMPLATE,
@@ -213,10 +219,8 @@ class BlueskyAuth(models.BaseAuth):
     assert self.dpop_token
     pds_url = self.pds_url or pds_for_did(self.key.id())
     oauth_client = oauth_client_for_pds(client_metadata, pds_url)
-    dpop_token = TokenSerializer().loads(self.dpop_token)
-    auth = OAuth2AccessTokenAuth(client=oauth_client, token=dpop_token)
-    return Client(pds_url, auth=auth, requests_session=util.session,
-                  headers=headers())
+    return Client(pds_url, auth=StoredTokenAuth(oauth_client, self),
+                  requests_session=util.session, headers=headers())
 
   def _api(self, **kwargs):
     """Returns an app password based :class:`lexrpc.Client` for this user.
@@ -276,6 +280,73 @@ class BlueskyAuth(models.BaseAuth):
       error(f'{pds_url} returned session for {session_did}, expected {did}')
 
     return client
+
+
+class StoredTokenAuth(OAuth2AccessTokenAuth):
+  """Refreshes and stores a :class:`BlueskyAuth`'s OAuth token when it expires.
+
+  ATProto refresh tokens are single use, and if one is reused, the reference PDS
+  revokes the entire session. So, this uses a lease to make sure that only one
+  request refreshes a given user's token at a time.
+
+  Refreshing must happen inside an ndb context, but not inside a transaction.
+
+  https://atproto.com/specs/oauth#tokens-and-session-lifetime
+
+  Attributes:
+    auth_entity (BlueskyAuth)
+  """
+  def __init__(self, client, auth_entity):
+    """Constructor.
+
+    Args:
+      client (requests_oauth2client.OAuth2Client)
+      auth_entity (BlueskyAuth): must have :attr:`BlueskyAuth.dpop_token` set
+    """
+    super().__init__(client, TokenSerializer().loads(auth_entity.dpop_token))
+    self.auth_entity = auth_entity
+
+  def renew_token(self):
+    """Gets a new token, either from the datastore or by refreshing.
+
+    Raises:
+      requests.Timeout: if another request is refreshing and doesn't finish in time
+      requests_oauth2client.InvalidGrant: if the session has expired or been revoked
+    """
+    key = self.auth_entity.key
+    did = key.id()
+    old = None
+
+    @ndb.transactional()
+    def store(new):
+      stored = key.get()
+      # don't overwrite a new login
+      if old and stored and stored.dpop_token == old:
+        stored.dpop_token = new
+        stored.put()
+      else:
+        logger.warning(f'Login for {did} changed while we were refreshing its OAuth token, not storing')
+
+    try:
+      with Lease.hold(f'bluesky-refresh-{did}', expiration=REFRESH_LEASE_EXPIRATION,
+                      timeout=REFRESH_LEASE_TIMEOUT):
+        stored = key.get(use_cache=False, use_global_cache=False)
+        if stored and stored.dpop_token:
+          # also update auth_entity so that if our caller stores it later, they don't
+          # overwrite the new token
+          old = self.auth_entity.dpop_token = stored.dpop_token
+          self.token = TokenSerializer().loads(old)
+          if not self.token.is_expired(self.leeway):
+            logger.info(f'Another request already refreshed the OAuth token for {did}')
+            return
+
+        logger.info(f'Refreshing OAuth token for {did}')
+        super().renew_token()
+        self.auth_entity.dpop_token = TokenSerializer().dumps(self.token)
+        store(self.auth_entity.dpop_token)
+
+    except TimeoutError as e:
+      raise requests.Timeout(f'Another request is refreshing the OAuth token for {did}') from e
 
 
 class StartBase(views.Start):
@@ -560,27 +631,19 @@ class OAuthCallback(views.Callback):
 def make_session_callback(auth_entity):
     """Returns a ``session_callback`` for storing refreshed tokens to the datastore.
 
-    Used with :class:`granary.Bluesky` and :class:`lexrpc.Client`. Handles both
-    legacy app password sessions (dict) and OAuth DPoP tokens
-    (:class:`requests_oauth2client.OAuth2AccessTokenAuth`).
+    Used with :class:`granary.Bluesky` and :class:`lexrpc.Client`. Only for app
+    password sessions. For OAuth, use :class:`StoredTokenAuth`.
 
     Args:
       auth_entity (BlueskyAuth)
 
     Returns:
-      callable (dict or OAuth2AccessTokenAuth) => None:
+      callable (dict) => None:
     """
-    def callback(session_or_auth):
-        if (isinstance(session_or_auth, dict)
-                and session_or_auth != auth_entity.session):
+    def callback(session):
+        if session != auth_entity.session:
           logger.info(f'Storing session for {auth_entity.key.id()}')
-          auth_entity.session = session_or_auth
+          auth_entity.session = session
           auth_entity.put()
-        elif isinstance(session_or_auth, OAuth2AccessTokenAuth):
-            serialized = TokenSerializer().dumps(session_or_auth.token)
-            if serialized != auth_entity.dpop_token:
-                logger.info(f'Storing DPoP token for {auth_entity.key.id()}')
-                auth_entity.dpop_token = serialized
-                auth_entity.put()
 
     return callback

@@ -126,11 +126,16 @@ Changelog
 _Breaking changes:_
 
 * Drop support for Python 3.9 and 3.10. Python 3.11 is now the minimum.
+* `bluesky`:
+  * `make_session_callback` now only handles app password sessions. For OAuth, use the new `StoredTokenAuth` instead.
 * `patreon`:
   * `Membership` is now a `StrEnum`, so `str()` returns its value, eg `paid`, instead of eg `Membership.PAID`.
 
 _Non-breaking changes:_
 
+* `bluesky`:
+  * Add `StoredTokenAuth`, refreshes and stores OAuth tokens. Uses a datastore lease to prevent simultaneous requests from reusing the same refresh token, which makes PDSes revoke the session.
+  * `BlueskyAuth.oauth_api`: use `StoredTokenAuth`, so refreshed tokens are now stored.
 * `mastodon`, `pixelfed`:
   * Add `MastodonAuth.scope` property, the access token's granted scopes.
   * `Callback`: if the user already has a stored access token with broader scopes than the new one, keep it.
