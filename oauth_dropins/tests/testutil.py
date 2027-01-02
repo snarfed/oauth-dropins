@@ -9,6 +9,6 @@ class TestCase(testutil.TestCase):
   def setUp(self):
     super().setUp()
 
-    requests.post('http://0.0.0.0:8089/reset').raise_for_status()
+    requests.post(f'http://{ndb_client.host}/reset').raise_for_status()
 
     self.enterContext(ndb_client.context())
